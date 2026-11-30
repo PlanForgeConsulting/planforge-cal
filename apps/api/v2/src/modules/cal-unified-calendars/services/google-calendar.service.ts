@@ -30,27 +30,49 @@ export class GoogleCalendarService {
     private readonly credentialsRepository: CredentialsRepository
   ) {}
 
-  async getEventDetails(eventUid: string): Promise<GoogleCalendarEventResponse> {
+  /**
+   * Loads the booking reference only if the caller organizes its booking and builds the calendar
+   * client from that same row, so the credential used always belongs to the authorized reference.
+   */
+  private async getCalendarForOwnedBookingReference(
+    eventUid: string,
+    userId: number
+  ): Promise<{ calendar: calendar_v3.Calendar; calendarId: string; eventId: string }> {
     const bookingReference =
-      await this.bookingReferencesRepository.getBookingReferencesIncludeSensitiveCredentials(eventUid);
+      await this.bookingReferencesRepository.getBookingReferenceOwnedByUserIncludeSensitiveCredentials(
+        eventUid,
+        userId
+      );
 
-    if (!bookingReference) {
+    const owner = bookingReference?.booking?.user;
+    if (!bookingReference || !owner || owner.id !== userId) {
       throw new NotFoundException("Booking reference not found");
     }
 
-    const ownerUserEmail = bookingReference?.booking?.user?.email;
+    // A reference can carry a co-host's credential; never call Google with another user's OAuth token.
+    const ownOAuthCredentials =
+      bookingReference.credential?.userId === userId ? bookingReference.credential.key : undefined;
 
-    // Get authenticated calendar instance
     const calendar = await this.getAuthorizedCalendarInstance(
-      ownerUserEmail,
-      bookingReference.credential?.key,
+      owner.email,
+      ownOAuthCredentials,
       bookingReference.delegationCredential
     );
 
+    return {
+      calendar,
+      calendarId: bookingReference.externalCalendarId ?? "primary",
+      eventId: bookingReference.uid,
+    };
+  }
+
+  async getEventDetails(eventUid: string, userId: number): Promise<GoogleCalendarEventResponse> {
+    const { calendar, calendarId, eventId } = await this.getCalendarForOwnedBookingReference(eventUid, userId);
+
     try {
       const event = await calendar.events.get({
-        calendarId: bookingReference?.externalCalendarId ?? "primary",
-        eventId: bookingReference?.uid,
+        calendarId,
+        eventId,
         // fields: "id,status,created,updated,summary,description,location,creator,organizer,start,end,attendees,conferenceData"
       });
 
@@ -65,29 +87,17 @@ export class GoogleCalendarService {
 
   async updateEventDetails(
     eventUid: string,
+    userId: number,
     updateData: UpdateUnifiedCalendarEventInput
   ): Promise<GoogleCalendarEventResponse> {
-    const bookingReference =
-      await this.bookingReferencesRepository.getBookingReferencesIncludeSensitiveCredentials(eventUid);
-
-    if (!bookingReference) {
-      throw new NotFoundException("Booking reference not found");
-    }
-
-    const ownerUserEmail = bookingReference?.booking?.user?.email;
-
-    const calendar = await this.getAuthorizedCalendarInstance(
-      ownerUserEmail,
-      bookingReference.credential?.key,
-      bookingReference.delegationCredential
-    );
+    const { calendar, calendarId, eventId } = await this.getCalendarForOwnedBookingReference(eventUid, userId);
 
     const updatePayload = new GoogleCalendarEventInputPipe().transform(updateData);
 
     try {
       const event = await calendar.events.patch({
-        calendarId: bookingReference?.externalCalendarId ?? "primary",
-        eventId: bookingReference?.uid,
+        calendarId,
+        eventId,
         requestBody: updatePayload,
       });
 

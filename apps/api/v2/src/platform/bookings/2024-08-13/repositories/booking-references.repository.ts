@@ -26,15 +26,31 @@ export class BookingReferencesRepository_2024_08_13 {
     });
   }
 
-  async getBookingReferencesIncludeSensitiveCredentials(eventUid: string) {
+  async getBookingReferenceOwnedByUserIncludeSensitiveCredentials(eventUid: string, userId: number) {
     return this.dbRead.prisma.bookingReference.findFirst({
       where: {
         uid: eventUid,
         deleted: null,
+        booking: {
+          user: {
+            id: userId,
+          },
+        },
       },
-      include: {
-        credential: true,
-        delegationCredential: true,
+      select: {
+        uid: true,
+        externalCalendarId: true,
+        credential: {
+          select: {
+            userId: true,
+            key: true,
+          },
+        },
+        delegationCredential: {
+          select: {
+            id: true,
+          },
+        },
         booking: {
           select: {
             user: {
