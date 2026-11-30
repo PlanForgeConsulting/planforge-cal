@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 
 import dayjs from "@calcom/dayjs";
 import { ScheduleRepository } from "@calcom/features/schedules/repositories/ScheduleRepository";
+import { isValidCronApiKey } from "@calcom/lib/server/cronAuth";
 import prisma from "@calcom/prisma";
 
 const travelScheduleSelect = {
@@ -24,7 +25,7 @@ const travelScheduleSelect = {
 async function postHandler(request: NextRequest) {
   const apiKey = request.headers.get("authorization") || request.nextUrl.searchParams.get("apiKey");
 
-  if (process.env.CRON_API_KEY !== apiKey) {
+  if (!isValidCronApiKey(apiKey)) {
     return NextResponse.json({ message: "Not authenticated" }, { status: 401 });
   }
 

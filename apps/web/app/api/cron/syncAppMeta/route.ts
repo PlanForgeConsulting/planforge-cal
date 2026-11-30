@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { getAppWithMetadata } from "@calcom/app-store/_appRegistry";
 import { shouldEnableApp } from "@calcom/app-store/_utils/validateAppKeys";
 import logger from "@calcom/lib/logger";
+import { isValidCronApiKey } from "@calcom/lib/server/cronAuth";
 import { prisma } from "@calcom/prisma";
 import type { AppCategories, Prisma } from "@calcom/prisma/client";
 
@@ -20,7 +21,7 @@ const log = logger.getSubLogger({
 async function postHandler(request: NextRequest) {
   const apiKey = request.headers.get("authorization") || request.nextUrl.searchParams.get("apiKey");
 
-  if (process.env.CRON_API_KEY !== apiKey) {
+  if (!isValidCronApiKey(apiKey)) {
     return NextResponse.json({ message: "Not authenticated" }, { status: 401 });
   }
 

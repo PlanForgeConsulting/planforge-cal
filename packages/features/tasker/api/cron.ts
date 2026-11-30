@@ -1,11 +1,12 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
+import { isValidCronSecretBearer } from "@calcom/lib/server/cronAuth";
+
 import { TaskProcessor } from "../task-processor";
 
 async function handler(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isValidCronSecretBearer(request.headers.get("authorization"))) {
     return new Response("Unauthorized", { status: 401 });
   }
   const processor = new TaskProcessor();
