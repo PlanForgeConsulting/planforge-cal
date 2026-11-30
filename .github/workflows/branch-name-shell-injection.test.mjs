@@ -1,16 +1,7 @@
 /**
- * Spec for the production-build cache cleanup and the branch-delete report cleanup.
- *
- * These tests fail while a pull-request branch name or a deleted ref is spliced
- * into a `run` script. They pass once that value is only shell data.
- *
- * The harness follows actions/runner v2.338.2 (d1eb12d4b115c301201de27d667284e1a80f2ab5):
- * mixed `${{ }}` strings become format() arguments and the results are appended
- * with no shell escaping (TemplateReader.ParseScalar, Format.Append), `||` returns
- * the first truthy value (Operators/Or.cs, EvaluationResult.IsFalsy), and a `run`
- * step with no `shell` is `/bin/bash -e <file>` (ScriptHandler + ScriptHandlerHelpers
- * for shellCommand "sh"). Workflow and step env values are placed in the process
- * environment before that exec (JobExtension, ActionRunner).
+ * Fails while a ref is spliced into a run script. Passes once that ref is only shell data.
+ * Runner behavior matched here is actions/runner v2.338.2: format() inserts expression
+ * results without shell escaping, and a run step with no shell is bash -e.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
