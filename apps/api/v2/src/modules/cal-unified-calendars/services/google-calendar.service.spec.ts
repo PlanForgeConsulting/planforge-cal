@@ -50,7 +50,7 @@ import { CredentialsRepository } from "@/modules/credentials/credentials.reposit
 
 describe("GoogleCalendarService", () => {
   let service: GoogleCalendarService;
-  let mockBookingReferencesRepo: { getBookingReferencesIncludeSensitiveCredentials: jest.Mock };
+  let mockBookingReferencesRepo: { getBookingReferenceOwnedByUserIncludeSensitiveCredentials: jest.Mock };
   let mockGCalService: { getOAuthClient: jest.Mock; redirectUri: string };
   let mockCredentialsRepo: {
     findCredentialWithDelegationByTypeAndUserId: jest.Mock;
@@ -62,7 +62,7 @@ describe("GoogleCalendarService", () => {
 
   beforeEach(async () => {
     mockBookingReferencesRepo = {
-      getBookingReferencesIncludeSensitiveCredentials: jest.fn(),
+      getBookingReferenceOwnedByUserIncludeSensitiveCredentials: jest.fn(),
     };
 
     mockGCalService = {
@@ -443,17 +443,21 @@ describe("GoogleCalendarService", () => {
 
   describe("getEventDetails", () => {
     it("should throw NotFoundException when booking reference not found", async () => {
-      mockBookingReferencesRepo.getBookingReferencesIncludeSensitiveCredentials.mockResolvedValue(null);
+      mockBookingReferencesRepo.getBookingReferenceOwnedByUserIncludeSensitiveCredentials.mockResolvedValue(
+        null
+      );
 
-      await expect(service.getEventDetails("non-existent-uid")).rejects.toThrow(NotFoundException);
+      await expect(service.getEventDetails("non-existent-uid", userId)).rejects.toThrow(NotFoundException);
     });
   });
 
   describe("updateEventDetails", () => {
     it("should throw NotFoundException when booking reference not found", async () => {
-      mockBookingReferencesRepo.getBookingReferencesIncludeSensitiveCredentials.mockResolvedValue(null);
+      mockBookingReferencesRepo.getBookingReferenceOwnedByUserIncludeSensitiveCredentials.mockResolvedValue(
+        null
+      );
 
-      await expect(service.updateEventDetails("non-existent-uid", { title: "test" })).rejects.toThrow(
+      await expect(service.updateEventDetails("non-existent-uid", userId, { title: "test" })).rejects.toThrow(
         NotFoundException
       );
     });
