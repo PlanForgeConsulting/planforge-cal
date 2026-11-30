@@ -11,7 +11,16 @@ const config: Config = {
   testEnvironment: "node",
   testRegex: ".*\\.spec\\.ts$",
   transform: {
-    "^.+\\.ts$": "ts-jest",
+    "^.+\\.ts$": [
+      "ts-jest",
+      {
+        // googleapis-common 5 and 7 each export OAuth2Client. Assigning one to the
+        // other is reported from this service even though the runtime objects match.
+        diagnostics: {
+          exclude: ["**/google-calendar.service.ts"],
+        },
+      },
+    ],
   },
   setupFiles: ["<rootDir>/test/setEnvVars.ts"],
   testPathIgnorePatterns: ["/dist/", "/node_modules/"],
