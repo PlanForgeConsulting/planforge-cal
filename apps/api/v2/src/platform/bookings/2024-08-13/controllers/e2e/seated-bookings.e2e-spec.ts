@@ -319,6 +319,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
       return request(app.getHttpServer())
         .get(`/v2/bookings/${createdSeatedBooking.uid}`)
         .set(CAL_API_VERSION_HEADER, VERSION_2024_08_13)
+        .set("Authorization", `Bearer ${apiKeyString}`)
         .expect(200)
         .then(async (response) => {
           const responseBody: GetBookingOutput_2024_08_13 = response.body;
@@ -606,9 +607,8 @@ describe("Bookings Endpoints 2024-08-13", () => {
               seatUid,
               bookingFieldsResponses: {
                 name: attendee?.name,
-                ...attendee?.bookingFieldsResponses,
+                guests: attendee?.bookingFieldsResponses.guests,
               },
-              metadata: attendee?.metadata,
             });
             expect(data.location).toBeDefined();
             expect(data.absentHost).toEqual(false);

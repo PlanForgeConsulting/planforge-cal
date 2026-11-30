@@ -52,6 +52,7 @@ import { MarkNoShowInput_2024_04_15 } from "@/platform/bookings/2024-04-15/input
 import { GetBookingOutput_2024_04_15 } from "@/platform/bookings/2024-04-15/outputs/get-booking.output";
 import { GetBookingsOutput_2024_04_15 } from "@/platform/bookings/2024-04-15/outputs/get-bookings.output";
 import { MarkNoShowOutput_2024_04_15 } from "@/platform/bookings/2024-04-15/outputs/mark-no-show.output";
+import { BookingDetailsAccessService } from "@/platform/bookings/shared/booking-details-access.service";
 import { PlatformBookingsService } from "@/platform/bookings/shared/platform-bookings.service";
 import { isApiKey, sha256Hash, stripApiKey } from "@/lib/api-key";
 import { VERSION_2024_04_15, VERSION_2024_06_11, VERSION_2024_06_14 } from "@/lib/api-versions";
@@ -123,7 +124,8 @@ export class BookingsController_2024_04_15 {
     private readonly regularBookingService: RegularBookingService,
     private readonly recurringBookingService: RecurringBookingService,
     private readonly eventTypeRepository: PrismaEventTypeRepository,
-    private readonly teamRepository: PrismaTeamRepository
+    private readonly teamRepository: PrismaTeamRepository,
+    private readonly bookingDetailsAccessService: BookingDetailsAccessService
   ) {}
 
   @Get("/")
@@ -162,16 +164,26 @@ export class BookingsController_2024_04_15 {
   }
 
   @Get("/:bookingUid")
-  async getBooking(@Param("bookingUid") bookingUid: string): Promise<GetBookingOutput_2024_04_15> {
+  @UseGuards(OptionalApiAuthGuard)
+  async getBooking(
+    @Param("bookingUid") bookingUid: string,
+    @GetOptionalUser() user: AuthOptionalUser
+  ): Promise<GetBookingOutput_2024_04_15> {
     const { bookingInfo } = await getBookingInfo(bookingUid);
 
     if (!bookingInfo) {
       throw new NotFoundException(`Booking with UID=${bookingUid} does not exist.`);
     }
 
+    const canViewContactDetails = await this.bookingDetailsAccessService.canViewContactDetails(user, [
+      { userId: bookingInfo.user?.id ?? null, eventTypeId: bookingInfo.eventTypeId },
+    ]);
+
     return {
       status: SUCCESS_STATUS,
-      data: bookingInfo,
+      data: canViewContactDetails
+        ? bookingInfo
+        : this.bookingDetailsAccessService.withholdLegacyBookingDetails(bookingInfo),
     };
   }
 
@@ -187,9 +199,15 @@ export class BookingsController_2024_04_15 {
       throw new NotFoundException(`Booking with UID=${bookingUid} does not exist.`);
     }
 
+    const canViewContactDetails = await this.bookingDetailsAccessService.canViewContactDetails(user, [
+      { userId: booking.userId, eventTypeId: booking.eventTypeId },
+    ]);
+
     return {
       status: SUCCESS_STATUS,
-      data: booking,
+      data: canViewContactDetails
+        ? booking
+        : this.bookingDetailsAccessService.withholdBookingForRescheduleDetails(booking),
     };
   }
 

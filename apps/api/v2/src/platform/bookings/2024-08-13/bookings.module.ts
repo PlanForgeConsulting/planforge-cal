@@ -21,6 +21,7 @@ import { ErrorsBookingsService_2024_08_13 } from "@/platform/bookings/2024-08-13
 import { InputBookingsService_2024_08_13 } from "@/platform/bookings/2024-08-13/services/input.service";
 import { OutputBookingsService_2024_08_13 } from "@/platform/bookings/2024-08-13/services/output.service";
 import { OutputBookingReferencesService_2024_08_13 } from "@/platform/bookings/2024-08-13/services/output-booking-references.service";
+import { BookingDetailsAccessService } from "@/platform/bookings/shared/booking-details-access.service";
 import { PlatformBookingsService } from "@/platform/bookings/shared/platform-bookings.service";
 import { CalendarsRepository } from "@/platform/calendars/calendars.repository";
 import { CalendarsService } from "@/platform/calendars/services/calendars.service";
@@ -89,6 +90,7 @@ import { UsersModule } from "@/modules/users/users.module";
     BookingSeatRepository,
     ApiKeysRepository,
     PlatformBookingsService,
+    BookingDetailsAccessService,
     CalendarsService,
     CalendarsCacheService,
     CredentialsRepository,
