@@ -277,22 +277,42 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     isOrganizer,
   });
 
+  const isLoggedInUserPartOfMeeting = isAttendee || isOrganizer;
+  const showOrganizerEmail = isLoggedInUserPartOfMeeting && !bookingObj.eventType?.hideOrganizerEmail;
+
+  // Anyone holding the meeting link reaches this page, so participant details are only
+  // serialized for the host or a confirmed attendee, and never phone numbers, booking
+  // answers, metadata or the email snapshot stored on the booking.
+  const bookingDto = {
+    uid: bookingObj.uid,
+    title: bookingObj.title,
+    startTime: bookingObj.startTime,
+    endTime: bookingObj.endTime,
+    description:
+      isLoggedInUserPartOfMeeting && bookingObj.description ? md.render(bookingObj.description) : null,
+    user: bookingObj.user
+      ? {
+          name: bookingObj.user.name,
+          timeZone: bookingObj.user.timeZone,
+          email: showOrganizerEmail ? bookingObj.user.email : null,
+        }
+      : null,
+    attendees: isLoggedInUserPartOfMeeting
+      ? bookingObj.attendees.map((attendee) => ({
+          id: attendee.id,
+          name: attendee.name,
+          email: attendee.email,
+        }))
+      : [],
+  };
+
   return {
     props: {
       meetingUrl: videoReference.meetingUrl ?? "",
       ...(typeof videoReference.meetingPassword === "string" && {
         meetingPassword: videoReference.meetingPassword,
       }),
-      booking: {
-        ...bookingObj,
-        ...(bookingObj.description && { description: md.render(bookingObj.description) }),
-        user: bookingObj.user
-          ? {
-              ...bookingObj.user,
-              organization: profile?.organization,
-            }
-          : bookingObj.user,
-      },
+      booking: bookingDto,
       hasTeamPlan: !!hasTeamPlan,
       calVideoLogo,
       loggedInUserName: sessionUserId ? session?.user?.name : undefined,
@@ -305,7 +325,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         : bookingObj.eventType?.calVideoSettings?.redirectUrlOnExit,
       overrideName: Array.isArray(context.query.name) ? context.query.name[0] : context.query.name,
       requireEmailForGuests: bookingObj.eventType?.calVideoSettings?.requireEmailForGuests ?? false,
-      isLoggedInUserPartOfMeeting: isAttendee || isOrganizer,
+      isLoggedInUserPartOfMeeting,
     },
   };
 }

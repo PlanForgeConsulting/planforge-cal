@@ -563,7 +563,7 @@ export function VideoMeetingInfo(props: VideoMeetingInfo) {
         <h3>{t("who")}:</h3>
         <p>
           {booking?.user?.name} - {t("organizer")}
-          {!booking?.eventType?.hideOrganizerEmail && (
+          {booking?.user?.email && (
             <>
               : <a href={`mailto:${booking?.user?.email}`}>{booking?.user?.email}</a>
             </>

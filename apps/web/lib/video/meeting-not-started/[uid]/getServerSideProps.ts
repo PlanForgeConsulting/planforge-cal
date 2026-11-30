@@ -21,10 +21,12 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return redirect;
   }
 
-  const bookingObj = Object.assign({}, booking, {
+  // This page is reachable by anyone with the booking uid, so only the fields it renders are serialized
+  const bookingObj = {
+    title: booking.title,
     startTime: booking.startTime.toString(),
     endTime: booking.endTime.toString(),
-  });
+  };
 
   return {
     props: {
