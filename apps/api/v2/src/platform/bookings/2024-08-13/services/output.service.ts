@@ -24,6 +24,11 @@ import type {
   CreateSeatedBookingOutput_2024_08_13,
   ReassignBookingOutput_2024_08_13,
 } from "@calcom/platform-types";
+import {
+  getShareableResponses,
+  hasAttendeeSuppliedLocation,
+  withoutHostEmail,
+} from "@/platform/bookings/shared/booking-details-access.service";
 import type { Booking, BookingSeat } from "@calcom/prisma/client";
 
 export const bookingResponsesSchema = z
@@ -86,6 +91,14 @@ type DatabaseBooking = Booking & {
 };
 
 type BookingWithUser = Booking & { user: DatabaseUser | null };
+
+type DetailedBookingOutput =
+  | BookingOutput_2024_08_13
+  | RecurringBookingOutput_2024_08_13
+  | GetSeatedBookingOutput_2024_08_13
+  | GetRecurringSeatedBookingOutput_2024_08_13
+  | CreateSeatedBookingOutput_2024_08_13
+  | CreateRecurringSeatedBookingOutput_2024_08_13;
 
 type DatabaseMetadata = z.infer<typeof bookingMetadataSchema>;
 
@@ -408,22 +421,6 @@ export class OutputBookingsService_2024_08_13 {
     return parsed;
   }
 
-  async getOutputRecurringSeatedBookings(bookingsIds: number[], showAttendees: boolean) {
-    const databaseBookings = await this.bookingsRepository.getByIdsWithAttendeesWithBookingSeatAndUserAndEvent(bookingsIds);
-    
-    const bookingsMap = new Map(databaseBookings.map(booking => [booking.id, booking]));
-    
-    const transformed = bookingsIds.map(bookingId => {
-      const databaseBooking = bookingsMap.get(bookingId);
-      if (!databaseBooking) {
-        throw new Error(`Booking with id=${bookingId} was not found in the database`);
-      }
-      return this.getOutputRecurringSeatedBooking(databaseBooking, showAttendees);
-    });
-
-    return transformed.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
-  }
-
   async getOutputCreateRecurringSeatedBookings(
     bookings: { uid: string; seatUid: string }[],
     userIsEventTypeAdminOrOwner: boolean
@@ -534,6 +531,43 @@ export class OutputBookingsService_2024_08_13 {
       : [];
 
     return parsed;
+  }
+
+  withholdContactDetails<T extends DetailedBookingOutput>(
+    booking: T,
+    databaseBooking: Pick<DatabaseBooking, "responses">
+  ): T {
+    const output: DetailedBookingOutput = booking;
+    const hostEmails = output.hosts.flatMap((host) => [host.email, host.displayEmail]);
+    let hasAttendeeLocation = hasAttendeeSuppliedLocation(databaseBooking.responses);
+
+    if ("bookingFieldsResponses" in output) {
+      output.bookingFieldsResponses = getShareableResponses(output.bookingFieldsResponses);
+    }
+
+    for (const attendee of output.attendees) {
+      delete attendee.phoneNumber;
+      if ("bookingFieldsResponses" in attendee) {
+        hasAttendeeLocation ||= hasAttendeeSuppliedLocation(attendee.bookingFieldsResponses);
+        attendee.bookingFieldsResponses = getShareableResponses(attendee.bookingFieldsResponses);
+        delete attendee.metadata;
+      }
+    }
+
+    for (const host of output.hosts) {
+      host.email = "";
+      host.displayEmail = "";
+    }
+
+    output.cancelledByEmail = withoutHostEmail(output.cancelledByEmail, hostEmails) ?? "";
+    output.rescheduledByEmail = withoutHostEmail(output.rescheduledByEmail, hostEmails);
+
+    if (hasAttendeeLocation) {
+      output.location = "";
+      delete output.meetingUrl;
+    }
+
+    return booking;
   }
 
   getOutputReassignedBooking(

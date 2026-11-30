@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { BookingsController_2024_04_15 } from "@/platform/bookings/2024-04-15/controllers/bookings.controller";
+import { BookingDetailsAccessService } from "@/platform/bookings/shared/booking-details-access.service";
 import { PlatformBookingsService } from "@/platform/bookings/shared/platform-bookings.service";
 import { CalendarsRepository } from "@/platform/calendars/calendars.repository";
 import { CalendarsService } from "@/platform/calendars/services/calendars.service";
@@ -49,6 +50,7 @@ import { UsersModule } from "@/modules/users/users.module";
     ApiKeysRepository,
     OAuthClientUsersService,
     PlatformBookingsService,
+    BookingDetailsAccessService,
     CalendarsService,
     CalendarsCacheService,
     CredentialsRepository,
