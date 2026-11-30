@@ -12,6 +12,23 @@ import { z } from "zod";
 
 const checkValidEmail = (email: string) => emailSchema.safeParse(email).success;
 
+// Return the parsed href, not the raw input, so the value that was checked is the one the browser follows.
+const getSameOriginRedirectUrl = (value: unknown): string | null => {
+  if (typeof value !== "string" || !value) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return null;
+  }
+
+  if (parsed.origin !== new URL(WEBAPP_URL).origin) return null;
+  if (parsed.username || parsed.password) return null;
+
+  return parsed.href;
+};
+
 const querySchema = z.object({
   username: z
     .string()
@@ -29,16 +46,7 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
   const onboardingV3Enabled = await featuresRepository.checkIfFeatureIsEnabledGlobally("onboarding-v3");
 
   const token = z.string().optional().parse(ctx.query.token);
-  const redirectUrlData = z
-    .string()
-    .refine((value) => value.startsWith(WEBAPP_URL), {
-      params: (value: string) => ({ value }),
-      message: "Redirect URL must start with 'cal.com'",
-    })
-    .optional()
-    .safeParse(ctx.query.redirect);
-
-  const redirectUrl = redirectUrlData.success && redirectUrlData.data ? redirectUrlData.data : null;
+  const redirectUrl = getSameOriginRedirectUrl(ctx.query.redirect);
 
   const session = await getServerSession({
     req: ctx.req,
