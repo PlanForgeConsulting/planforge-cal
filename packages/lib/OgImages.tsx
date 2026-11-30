@@ -1,6 +1,6 @@
 import type React from "react";
 
-import { CAL_URL, LOGO, LOGO_DARK, WEBAPP_URL } from "./constants";
+import { AVATAR_FALLBACK, CAL_URL, LOGO, LOGO_DARK, WEBAPP_URL } from "./constants";
 
 // Ensures tw prop is typed.
 declare module "react" {
@@ -49,9 +49,46 @@ const joinMultipleNames = (names: string[] = []) => {
 
 const makeAbsoluteUrl = (url: string) => (/^https?:\/\//.test(url) ? url : `${CAL_URL}${url}`);
 
+const AVATAR_PATH_REGEX = /^\/api\/avatar\/[A-Za-z0-9-]+\.png$/;
+const APP_STORE_ASSET_PATH_REGEX = /^\/app-store\/[A-Za-z0-9._/-]+$/;
+
+const parseUrl = (url: string, base?: string): URL | null => {
+  try {
+    return new URL(url, base);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The renderer fetches every <img> src server-side and follows redirects, so image sources taken
+ * from the query string are rebuilt from our own origin and a path that is known not to redirect
+ * off-origin. Anything else falls back to the default avatar.
+ */
+const getTrustedMeetingAvatarUrl = (image: string): string => {
+  const fallback = `${WEBAPP_URL}${AVATAR_FALLBACK}`;
+  const url = parseUrl(image);
+  if (!url) return fallback;
+
+  const trustedOrigin = [WEBAPP_URL, CAL_URL]
+    .map((origin) => parseUrl(origin)?.origin)
+    .find((origin) => origin === url.origin);
+  if (!trustedOrigin) return fallback;
+
+  if (!AVATAR_PATH_REGEX.test(url.pathname) && url.pathname !== AVATAR_FALLBACK) return fallback;
+
+  return `${trustedOrigin}${url.pathname}`;
+};
+
+const getTrustedAppLogoPath = (logoUrl: string): string | null => {
+  if (!APP_STORE_ASSET_PATH_REGEX.test(logoUrl)) return null;
+  if (logoUrl.split("/").some((segment) => segment === "." || segment === "..")) return null;
+  return logoUrl;
+};
+
 const OG_ASSETS = {
   meeting: {
-    id: "meeting-og-image-v1", // Bump version when changing Meeting component structure/styling
+    id: "meeting-og-image-v2", // Bump version when changing Meeting component structure/styling
     logo: LOGO,
     logoWidth: "350",
     avatarSize: "160",
@@ -178,8 +215,12 @@ const Wrapper = ({ children, variant = "light", rotateBackground }: WrapperProps
  * remember to bump the version in OG_ASSETS.meeting.id (e.g., "meeting-og-image-v1" → "meeting-og-image-v2")
  * to ensure proper cache invalidation.
  */
-export const Meeting = ({ title, users = [], profile }: MeetingImageProps) => {
+export const Meeting = ({ title, users = [], profile: untrustedProfile }: MeetingImageProps) => {
   const config = OG_ASSETS.meeting;
+  const profile = {
+    ...untrustedProfile,
+    image: untrustedProfile.image ? getTrustedMeetingAvatarUrl(untrustedProfile.image) : null,
+  };
 
   // We filter attendees here based on whether they have an image and filter duplicates.
   // Users ALWAYS have an image (albeit a gray empty person avatar), so this mainly filters out
@@ -292,8 +333,9 @@ const VisualBlur = ({ logoUrl }: { logoUrl: string }) => {
  * remember to bump the version in OG_ASSETS.app.id (e.g., "app-og-image-v1" → "app-og-image-v2")
  * to ensure proper cache invalidation.
  */
-export const App = ({ name, description, logoUrl }: AppImageProps) => {
+export const App = ({ name, description, logoUrl: untrustedLogoUrl }: AppImageProps) => {
   const config = OG_ASSETS.app;
+  const logoUrl = getTrustedAppLogoPath(untrustedLogoUrl);
 
   return (
     <Wrapper variant={config.variant}>
@@ -304,16 +346,18 @@ export const App = ({ name, description, logoUrl }: AppImageProps) => {
         tw="absolute right-[48px] top-[48px]"
       />
 
-      <VisualBlur logoUrl={logoUrl} />
+      {logoUrl && <VisualBlur logoUrl={logoUrl} />}
 
       <div tw="flex items-center w-full">
         <div tw="flex">
-          <img
-            src={`${WEBAPP_URL}${logoUrl}`}
-            alt="App icon"
-            width={config.iconSize}
-            height={config.iconSize}
-          />
+          {logoUrl && (
+            <img
+              src={`${WEBAPP_URL}${logoUrl}`}
+              alt="App icon"
+              width={config.iconSize}
+              height={config.iconSize}
+            />
+          )}
         </div>
       </div>
       <div style={{ color: "#111827" }} tw="flex mt-auto w-full flex-col">
