@@ -43,7 +43,7 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: Check for workflow reports
         run: |
-          if [ -z "$(ls -A $BRANCH_REPORTS_DIR)" ]; then
+          if [ -z "$(ls -A -- "$BRANCH_REPORTS_DIR")" ]; then
             echo "BRANCH_REPORTS_EXIST="false"" >> $GITHUB_ENV
           else
             echo "BRANCH_REPORTS_EXIST="true"" >> $GITHUB_ENV
@@ -51,12 +51,12 @@ jobs:
       - name: Delete reports from repo for branch
         if: ${{ env.BRANCH_REPORTS_EXIST == 'true' }}
         timeout-minutes: 3
+        env:
+          DELETED_BRANCH: ${{ github.event.ref }}
         run: |
-          cd $BRANCH_REPORTS_DIR/..
-
-          rm -rf ${{ github.event.ref }}
+          rm -rf -- "$BRANCH_REPORTS_DIR"
           git add .
-          git commit -m "workflow: remove all reports for branch ${{ github.event.ref }}"
+          git commit -m "workflow: remove all reports for branch $DELETED_BRANCH"
 
           while true; do
             git pull --rebase
