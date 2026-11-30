@@ -54,7 +54,6 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
     const { context } = requestProps;
     const throttleOptions = this.reflector.get(Throttle, context.getHandler());
     const request = context.switchToHttp().getRequest<Request>();
-    const IP = request?.headers?.["cf-connecting-ip"] ?? request?.headers?.["CF-Connecting-IP"] ?? request.ip;
     const response = context.switchToHttp().getResponse<Response>();
     const tracker = await this.getTracker(request);
     if (throttleOptions) {
@@ -212,7 +211,7 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
 
   protected async getTracker(request: Request): Promise<string> {
     const authorizationHeader = request.get("Authorization")?.replace("Bearer ", "");
-    const IP = request?.headers?.["cf-connecting-ip"] ?? request?.headers?.["CF-Connecting-IP"] ?? request.ip;
+    const IP = this.getClientIp(request);
 
     if (authorizationHeader) {
       const apiKeyPrefix = getEnv("API_KEY_PREFIX", "cal_");
@@ -233,5 +232,22 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
 
     this.logger.verbose(`no tracker found: ${request.url}`);
     return "unknown";
+  }
+
+  /**
+   * Clients can send any forwarding header, so only the one named in TRUSTED_IP_HEADER is read.
+   * `request.ip` is the socket address unless Express `trust proxy` is set from TRUSTED_PROXY_COUNT.
+   */
+  private getClientIp(request: Request): string | undefined {
+    const trustedHeader = getEnv("TRUSTED_IP_HEADER", "").trim();
+    const trustedAddress = trustedHeader
+      ? request
+          .get(trustedHeader)
+          ?.split(",")
+          .map((address) => address.trim())
+          .filter(Boolean)
+          .pop()
+      : undefined;
+    return trustedAddress || request.ip;
   }
 }

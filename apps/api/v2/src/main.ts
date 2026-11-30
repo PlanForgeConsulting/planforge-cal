@@ -118,5 +118,10 @@ export async function createNestApp(): Promise<
   // Custom query parser configuration for the underlying Express app
   app.set("query parser", (str: string) => qs.parse(str, { arrayLimit: 1000 }));
 
+  const trustedProxyCount = Number(process.env.TRUSTED_PROXY_COUNT);
+  if (Number.isInteger(trustedProxyCount) && trustedProxyCount > 0) {
+    app.set("trust proxy", trustedProxyCount);
+  }
+
   return app;
 }
