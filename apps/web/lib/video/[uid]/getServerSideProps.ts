@@ -189,25 +189,14 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     };
   }
 
-  const bookingObj = Object.assign({}, booking, {
+  // References hold the Daily room URL and the stored owner token; they must never reach the page payload.
+  const { references, ...bookingWithoutReferences } = booking;
+  const bookingObj = Object.assign({}, bookingWithoutReferences, {
     startTime: booking.startTime.toString(),
     endTime: booking.endTime.toString(),
   });
 
   const session = await getServerSession({ req });
-
-  const oldVideoReference = getCalVideoReference(bookingObj.references);
-
-  const endTime = new Date(booking.endTime);
-  const fourteenDaysAfter = new Date(endTime.getTime() + 14 * 24 * 60 * 60 * 1000);
-  const epochTimeFourteenDaysAfter = Math.floor(fourteenDaysAfter.getTime() / 1000);
-
-  const videoReferencePassword = await updateMeetingTokenIfExpired({
-    bookingReferenceId: oldVideoReference.id,
-    roomName: oldVideoReference.uid,
-    meetingToken: oldVideoReference.meetingPassword,
-    exp: epochTimeFourteenDaysAfter,
-  });
 
   const sessionUserId = session?.user?.impersonatedBy ? session.user.impersonatedBy.id : session?.user.id;
   const sessionUserEmail = session?.user?.email;
@@ -225,34 +214,46 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
       ) ?? false)
     : false;
 
-  // set meetingPassword for guests
-  if (!isOrganizer) {
-    const userIdForToken = sessionUserId;
+  const requireEmailForGuests = bookingObj.eventType?.calVideoSettings?.requireEmailForGuests ?? false;
 
-    const guestMeetingPassword = await generateGuestMeetingTokenFromOwnerMeetingToken({
-      meetingToken: videoReferencePassword,
-      userId: userIdForToken,
+  // When guest email is required, everyone except the host and signed-in attendees must get
+  // join material from /api/video/guest-session, which verifies the email against attendees.
+  const canJoinFromPage = isOrganizer || isAttendee || !requireEmailForGuests;
+
+  let meetingUrl = "";
+  let meetingPassword: string | null = null;
+
+  if (canJoinFromPage) {
+    const videoReference = getCalVideoReference(references);
+
+    const endTime = new Date(booking.endTime);
+    const fourteenDaysAfter = new Date(endTime.getTime() + 14 * 24 * 60 * 60 * 1000);
+    const epochTimeFourteenDaysAfter = Math.floor(fourteenDaysAfter.getTime() / 1000);
+
+    const videoReferencePassword = await updateMeetingTokenIfExpired({
+      bookingReferenceId: videoReference.id,
+      roomName: videoReference.uid,
+      meetingToken: videoReference.meetingPassword,
+      exp: epochTimeFourteenDaysAfter,
     });
 
-    bookingObj.references.forEach((bookRef) => {
-      bookRef.meetingPassword = guestMeetingPassword;
-    });
-  }
-  // Only for backward compatibility and setting user id in participants for organizer
-  else {
-    const meetingPassword = await setEnableRecordingUIAndUserIdForOrganizer(
-      oldVideoReference.id,
-      videoReferencePassword,
-      sessionUserId
-    );
-    if (meetingPassword) {
-      bookingObj.references.forEach((bookRef) => {
-        bookRef.meetingPassword = meetingPassword;
+    if (isOrganizer) {
+      // Only for backward compatibility and setting user id in participants for organizer
+      meetingPassword =
+        (await setEnableRecordingUIAndUserIdForOrganizer(
+          videoReference.id,
+          videoReferencePassword,
+          sessionUserId
+        )) ?? videoReferencePassword;
+    } else {
+      meetingPassword = await generateGuestMeetingTokenFromOwnerMeetingToken({
+        meetingToken: videoReferencePassword,
+        userId: sessionUserId,
       });
     }
-  }
 
-  const videoReference = getCalVideoReference(bookingObj.references);
+    meetingUrl = videoReference.meetingUrl ?? "";
+  }
 
   const showRecordingButton = shouldEnableRecordButton({
     hasTeamPlan: !!hasTeamPlan,
@@ -279,10 +280,8 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
 
   return {
     props: {
-      meetingUrl: videoReference.meetingUrl ?? "",
-      ...(typeof videoReference.meetingPassword === "string" && {
-        meetingPassword: videoReference.meetingPassword,
-      }),
+      meetingUrl,
+      ...(typeof meetingPassword === "string" && { meetingPassword }),
       booking: {
         ...bookingObj,
         ...(bookingObj.description && { description: md.render(bookingObj.description) }),
@@ -304,7 +303,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         ? undefined
         : bookingObj.eventType?.calVideoSettings?.redirectUrlOnExit,
       overrideName: Array.isArray(context.query.name) ? context.query.name[0] : context.query.name,
-      requireEmailForGuests: bookingObj.eventType?.calVideoSettings?.requireEmailForGuests ?? false,
+      requireEmailForGuests,
       isLoggedInUserPartOfMeeting: isAttendee || isOrganizer,
     },
   };
