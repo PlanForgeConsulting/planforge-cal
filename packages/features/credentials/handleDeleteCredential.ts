@@ -13,12 +13,14 @@ import { getCalEventResponses } from "@calcom/features/bookings/lib/getCalEventR
 import { deletePayment } from "@calcom/features/bookings/lib/payment/deletePayment";
 import { deleteWebhookScheduledTriggers } from "@calcom/features/webhooks/lib/scheduleTrigger";
 import { buildNonDelegationCredential } from "@calcom/lib/delegationCredential";
+import { ErrorCode } from "@calcom/lib/errorCodes";
+import { ErrorWithCode } from "@calcom/lib/errors";
 import { isPrismaObjOrUndefined } from "@calcom/lib/isPrismaObj";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import { getTranslation } from "@calcom/i18n/server";
 import { bookingMinimalSelect, prisma } from "@calcom/prisma";
 import type { Prisma } from "@calcom/prisma/client";
-import { AppCategories, BookingStatus } from "@calcom/prisma/enums";
+import { AppCategories, BookingStatus, MembershipRole } from "@calcom/prisma/enums";
 import { credentialForCalendarServiceSelect } from "@calcom/prisma/selects/credential";
 import type { EventTypeMetadata } from "@calcom/prisma/zod-utils";
 import { EventTypeMetaDataSchema } from "@calcom/prisma/zod-utils";
@@ -50,41 +52,22 @@ const handleDeleteCredential = async ({
   credentialId: number;
   teamId?: number;
 }) => {
-  const credential = await prisma.credential.findFirst({
-    where: {
-      id: credentialId,
-      ...(teamId ? { teamId } : { userId }),
-    },
-    select: {
-      ...credentialForCalendarServiceSelect,
-      app: {
-        select: {
-          slug: true,
-          categories: true,
-          dirName: true,
-        },
-      },
-    },
-  });
+  const { credential, authorizedTeamId } = await findDeletableCredential({ userId, credentialId, teamId });
 
-  if (!credential) {
-    throw new Error("Credential not found");
-  }
+  // Cleanup and the final delete are bound to the owner authorized above, not to the caller-supplied
+  // team id or the credential id alone, so a credential that changes owner after the lookup is refused.
+  const ownerFilter = authorizedTeamId ? { teamId: authorizedTeamId } : { userId };
 
   const eventTypes = await prisma.eventType.findMany({
-    where: {
-      OR: [
-        {
-          ...(teamId ? { teamId } : { userId }),
-        },
-        // for managed events
-        {
-          parent: {
-            teamId,
-          },
-        },
-      ],
-    },
+    where: authorizedTeamId
+      ? {
+          OR: [
+            { teamId: authorizedTeamId },
+            // for managed events
+            { parent: { teamId: authorizedTeamId } },
+          ],
+        }
+      : { userId },
     select: {
       id: true,
       locations: true,
@@ -413,7 +396,6 @@ const handleDeleteCredential = async ({
 
   // if zapier or make get disconnected, delete its apiKey, delete its webhooks and cancel all scheduled jobs
   if (credential.app?.slug === "zapier" || credential.app?.slug === "make") {
-    const ownerFilter = teamId ? { teamId } : { userId };
     await prisma.apiKey.deleteMany({
       where: {
         ...ownerFilter,
@@ -429,8 +411,8 @@ const handleDeleteCredential = async ({
 
     deleteWebhookScheduledTriggers({
       appId: credential.appId,
-      userId: teamId ? undefined : userId,
-      teamId,
+      userId: authorizedTeamId ? undefined : userId,
+      teamId: authorizedTeamId,
     });
   }
 
@@ -478,12 +460,79 @@ const handleDeleteCredential = async ({
     }
   }
 
-  // Validated that credential is user's above
-  await prisma.credential.delete({
+  const { count } = await prisma.credential.deleteMany({
     where: {
-      id: credentialId,
+      id: credential.id,
+      ...ownerFilter,
     },
   });
+
+  if (count === 0) {
+    throw new ErrorWithCode(ErrorCode.NotFound, "Credential not found");
+  }
+};
+
+const credentialToDeleteSelect = {
+  ...credentialForCalendarServiceSelect,
+  app: {
+    select: {
+      slug: true,
+      categories: true,
+      dirName: true,
+    },
+  },
+} satisfies Prisma.CredentialSelect;
+
+/**
+ * A credential owned by the caller is always deleted as a personal credential, whatever team id is sent.
+ * A team credential is only reachable through an accepted OWNER or ADMIN membership of that team.
+ */
+const findDeletableCredential = async ({
+  userId,
+  credentialId,
+  teamId,
+}: {
+  userId: number;
+  credentialId: number;
+  teamId?: number;
+}) => {
+  const ownCredential = await prisma.credential.findFirst({
+    where: { id: credentialId, userId },
+    select: credentialToDeleteSelect,
+  });
+
+  if (ownCredential) {
+    return { credential: ownCredential, authorizedTeamId: undefined };
+  }
+
+  if (!teamId) {
+    throw new ErrorWithCode(ErrorCode.NotFound, "Credential not found");
+  }
+
+  const membership = await prisma.membership.findFirst({
+    where: {
+      userId,
+      teamId,
+      accepted: true,
+      role: { in: [MembershipRole.OWNER, MembershipRole.ADMIN] },
+    },
+    select: { teamId: true },
+  });
+
+  if (!membership) {
+    throw new ErrorWithCode(ErrorCode.NotFound, "Credential not found");
+  }
+
+  const teamCredential = await prisma.credential.findFirst({
+    where: { id: credentialId, teamId: membership.teamId },
+    select: credentialToDeleteSelect,
+  });
+
+  if (!teamCredential) {
+    throw new ErrorWithCode(ErrorCode.NotFound, "Credential not found");
+  }
+
+  return { credential: teamCredential, authorizedTeamId: membership.teamId };
 };
 
 const removeAppFromEventTypeMetadata = (
