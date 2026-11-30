@@ -1,14 +1,12 @@
-import type { NextApiRequest, NextApiResponse } from "next";
-import { z } from "zod";
-
-import { getSafeRedirectUrl } from "@calcom/lib/getSafeRedirectUrl";
 import logger from "@calcom/lib/logger";
 import { defaultHandler } from "@calcom/lib/server/defaultHandler";
 import { defaultResponder } from "@calcom/lib/server/defaultResponder";
 import prisma from "@calcom/prisma";
-
+import type { NextApiRequest, NextApiResponse } from "next";
+import { z } from "zod";
 import getInstalledAppPath from "../../_utils/getInstalledAppPath";
 import { decodeOAuthState } from "../../_utils/oauth/decodeOAuthState";
+import { getSafeReturnTo } from "../../_utils/oauth/getSafeReturnTo";
 import { FEISHU_HOST } from "../common";
 import { getAppAccessToken } from "../lib/AppAccessToken";
 import type { FeishuAuthCredentials } from "../types/FeishuCalendar";
@@ -22,6 +20,7 @@ const callbackQuerySchema = z.object({
 async function getHandler(req: NextApiRequest, res: NextApiResponse) {
   const { code } = callbackQuerySchema.parse(req.query);
   const state = decodeOAuthState(req);
+  const safeReturnTo = getSafeReturnTo(state?.returnTo);
 
   try {
     const appAccessToken = await getAppAccessToken();
@@ -116,13 +115,10 @@ async function getHandler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    res.redirect(
-      getSafeRedirectUrl(state?.returnTo) ??
-        getInstalledAppPath({ variant: "calendar", slug: "feishu-calendar" })
-    );
+    res.redirect(safeReturnTo ?? getInstalledAppPath({ variant: "calendar", slug: "feishu-calendar" }));
   } catch (error) {
     log.error("handle callback error", error);
-    res.redirect(state?.returnTo ?? "/apps/installed");
+    res.redirect(safeReturnTo ?? "/apps/installed");
   }
 }
 
