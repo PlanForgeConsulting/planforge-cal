@@ -7,6 +7,7 @@ import type { Prisma } from "@calcom/prisma/client";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type Stripe from "stripe";
 import { getStripeCustomerIdFromUserId } from "../lib/customer";
+import { getSafeCallbackUrl } from "../lib/getSafeCallbackUrl";
 import stripe from "../lib/server";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -37,7 +38,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return;
     }
 
-    const return_url = `${WEBAPP_URL}/api/integrations/stripepayment/paymentCallback?checkoutSessionId={CHECKOUT_SESSION_ID}&callbackUrl=${callbackUrl}`;
+    const safeCallbackUrl = getSafeCallbackUrl(callbackUrl).toString();
+    const return_url = `${WEBAPP_URL}/api/integrations/stripepayment/paymentCallback?checkoutSessionId={CHECKOUT_SESSION_ID}&callbackUrl=${encodeURIComponent(safeCallbackUrl)}`;
     const createSessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: "subscription",
       line_items: [

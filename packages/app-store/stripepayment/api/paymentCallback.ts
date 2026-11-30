@@ -8,17 +8,13 @@ import { HttpError } from "@calcom/lib/http-error";
 import logger from "@calcom/lib/logger";
 import { defaultHandler } from "@calcom/lib/server/defaultHandler";
 import { defaultResponder } from "@calcom/lib/server/defaultResponder";
+import { getSafeCallbackUrl } from "../lib/getSafeCallbackUrl";
 import { VerificationTokenService } from "../lib/VerificationTokenService";
 import { prisma } from "@calcom/prisma";
 import type { Prisma } from "@calcom/prisma/client";
 
 const querySchema = z.object({
-  callbackUrl: z.string().transform((url) => {
-    if (url.search(/^https?:\/\//) === -1) {
-      url = `${WEBAPP_URL}${url}`;
-    }
-    return new URL(url);
-  }),
+  callbackUrl: z.string().transform(getSafeCallbackUrl),
   checkoutSessionId: z.string(),
 });
 
