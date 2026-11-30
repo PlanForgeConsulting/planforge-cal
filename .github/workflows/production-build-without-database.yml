@@ -69,9 +69,11 @@ jobs:
         continue-on-error: true
         run: |
           gh extension install actions/gh-actions-cache
-          for key in $(gh actions-cache list -R ${{ github.repository }} --key "prod-build-${{ github.head_ref || github.ref_name }}" --limit 100 | cut -f1); do
-            gh actions-cache delete "$key" -R ${{ github.repository }} --confirm
+          gh actions-cache list -R "$REPOSITORY" --key "prod-build-$BRANCH_KEY" --limit 100 | cut -f1 | while IFS= read -r key; do
+            gh actions-cache delete "$key" -R "$REPOSITORY" --confirm
           done
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH_KEY: ${{ github.head_ref || github.ref_name }}
       - uses: ./.github/actions/cache-build
