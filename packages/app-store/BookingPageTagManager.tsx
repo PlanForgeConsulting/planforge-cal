@@ -1,11 +1,11 @@
-import Script from "next/script";
-
 import { getEventTypeAppData } from "@calcom/app-store/_utils/getEventTypeAppData";
 import { appStoreMetadata } from "@calcom/app-store/bookerAppsMetaData";
 import type { Tag } from "@calcom/app-store/types";
+import { getCrossWindowSafeEventData } from "@calcom/embed-core/src/embed-iframe/lib/crossWindowEventData";
+import { WEBAPP_URL } from "@calcom/lib/constants";
 import { sdkActionManager } from "@calcom/lib/sdk-event";
 import type { AppMeta } from "@calcom/types/App";
-
+import Script from "next/script";
 import type { appDataSchemas } from "./apps.schemas.generated";
 
 const PushEventPrefix = "cal_analytics_app_";
@@ -77,16 +77,28 @@ export function handleEvent(event: { detail: Record<string, unknown> & { type: s
   });
 
   // Support sending all events to opener which is currently used by ReroutingDialog to identify if the booking is successfully rescheduled.
+  // Any site can open the booking page, so only the app's own origins may receive these messages.
   if (window.opener) {
-    window.opener.postMessage(
-      {
-        type: `CAL:${name}`,
-        ...data,
-      },
-      "*"
-    );
+    const message = {
+      type: `CAL:${name}`,
+      ...data,
+      data: getCrossWindowSafeEventData(name, data.data),
+    };
+    getAppOrigins().forEach((origin) => {
+      window.opener.postMessage(message, origin);
+    });
   }
   return true;
+}
+
+function getAppOrigins() {
+  const origins = new Set([window.location.origin]);
+  try {
+    origins.add(new URL(WEBAPP_URL).origin);
+  } catch {
+    // A malformed WEBAPP_URL leaves only the current origin as a target.
+  }
+  return origins;
 }
 
 export default function BookingPageTagManager({

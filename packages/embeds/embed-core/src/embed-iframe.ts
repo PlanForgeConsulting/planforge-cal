@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { mapOldToNewCssVars } from "./ui/cssVarsMap";
 import type { Message } from "./embed";
+import { getCrossWindowSafeEventData } from "./embed-iframe/lib/crossWindowEventData";
 import {
   embedStore,
   EMBED_IFRAME_STATE,
@@ -509,14 +510,45 @@ export type InterfaceWithParent = {
 
 export const interfaceWithParent: InterfaceWithParent = methods;
 
-const messageParent = (data: CustomEvent["detail"]) => {
+// Bound from the first message the parent sends after `__iframeReady`, so later messages only reach that origin.
+let parentOrigin: string | null = null;
+const messagesAwaitingParentOrigin: CustomEvent["detail"][] = [];
+
+const postToParent = (data: CustomEvent["detail"], targetOrigin: string) => {
   parent.postMessage(
     {
       originator: "CAL",
       ...data,
+      data: getCrossWindowSafeEventData(data.type, data.data),
     },
-    "*"
+    targetOrigin
   );
+};
+
+const messageParent = (data: CustomEvent["detail"]) => {
+  if (parentOrigin) {
+    postToParent(data, parentOrigin);
+    return;
+  }
+  // The parent only starts talking to the iframe after this handshake, so it is the one message that has to go out
+  // before the parent's origin is known. It carries nothing but the prerendering flag.
+  if (data.type === "__iframeReady") {
+    postToParent(data, "*");
+    return;
+  }
+  messagesAwaitingParentOrigin.push(data);
+};
+
+const bindParentOrigin = (origin: string) => {
+  if (parentOrigin) {
+    return;
+  }
+  // An opaque-origin parent (sandboxed frame, file://) can only be addressed with "*"; payloads are still reduced.
+  const targetOrigin = origin === "null" ? "*" : origin;
+  parentOrigin = targetOrigin;
+  for (const data of messagesAwaitingParentOrigin.splice(0)) {
+    postToParent(data, targetOrigin);
+  }
 };
 
 function main() {
@@ -563,6 +595,9 @@ function main() {
     }
     const method: keyof typeof interfaceWithParent = data.method;
     if (data.originator === "CAL" && typeof method === "string") {
+      if (e.source === parent) {
+        bindParentOrigin(e.origin);
+      }
       interfaceWithParent[method]?.(data.arg as never);
     }
   });
