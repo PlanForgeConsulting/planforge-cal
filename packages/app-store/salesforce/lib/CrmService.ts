@@ -1220,18 +1220,22 @@ class SalesforceCRMService implements CRM {
     // Get the associated record that the event was created on
     const recordQuery = (await conn.query(
       `SELECT OwnerId, Owner.Name FROM ${recordType} WHERE Id = '${this.sanitizeSoqlValue(id)}'`
-    )) as { records: { OwnerId: string; Owner: { Name: string } }[] };
+    )) as { records?: { OwnerId?: string; Owner?: { Name?: string | null } | null }[] } | undefined;
 
-    if (!recordQuery || !recordQuery.records.length) {
+    const record = recordQuery?.records?.[0];
+    if (!record) {
       this.log.warn(`Could not find record for id ${id} and type ${recordType}`);
+      return;
     }
 
-    const owner = recordQuery.records[0].Owner;
+    const currentOwnerName = record.Owner?.Name;
 
-    if (!appOptions.onBookingChangeRecordOwnerName.includes(owner?.Name)) {
+    // An empty name would match any filter via `includes`, so it must be refused explicitly
+    if (!currentOwnerName || !appOptions.onBookingChangeRecordOwnerName.includes(currentOwnerName)) {
       this.log.warn(
-        `Current owner name ${owner?.Name} for record ${id} does not match the option ${appOptions.onBookingChangeRecordOwnerName}`
+        `Current owner name ${currentOwnerName} for record ${id} does not match the option ${appOptions.onBookingChangeRecordOwnerName}`
       );
+      return;
     }
 
     await conn
