@@ -212,6 +212,8 @@ export class HashedLinkRepository {
       },
       select: {
         id: true,
+        link: true,
+        eventTypeId: true,
         expiresAt: true,
         maxUsageCount: true,
         usageCount: true,
@@ -248,15 +250,45 @@ export class HashedLinkRepository {
     });
   }
 
-  async incrementUsage(linkId: number, maxUsageCount: number) {
-    return await this.prismaClient.hashedLink.update({
+  /**
+   * Conditionally takes one use of a usage-limited link. The filter and the increment run as a single
+   * statement, so concurrent callers can never push usageCount past maxUsageCount.
+   * @returns the number of rows updated (1 when a use was reserved, 0 otherwise)
+   */
+  async reserveUsage({
+    id,
+    eventTypeId,
+    maxUsageCount,
+  }: {
+    id: number;
+    eventTypeId: number;
+    maxUsageCount: number;
+  }) {
+    const { count } = await this.prismaClient.hashedLink.updateMany({
       where: {
-        id: linkId,
+        id,
+        eventTypeId,
+        expiresAt: null,
+        maxUsageCount,
         usageCount: { lt: maxUsageCount },
       },
       data: {
         usageCount: { increment: 1 },
       },
     });
+    return count;
+  }
+
+  async releaseUsage(id: number) {
+    const { count } = await this.prismaClient.hashedLink.updateMany({
+      where: {
+        id,
+        usageCount: { gt: 0 },
+      },
+      data: {
+        usageCount: { decrement: 1 },
+      },
+    });
+    return count;
   }
 }

@@ -3,7 +3,7 @@ import type { BookingResponse } from "@calcom/features/bookings/types";
 import { type CreationSource, SchedulingType } from "@calcom/prisma/enums";
 import type { AppsStatus } from "@calcom/types/Calendar";
 import type { IBookingService } from "../interfaces/IBookingService";
-import type { RegularBookingService } from "./RegularBookingService";
+import type { PrivateLinkSeriesContext, RegularBookingService } from "./RegularBookingService";
 export type BookingHandlerInput = {
   bookingData: CreateRecurringBookingData;
 } & CreateBookingMeta;
@@ -38,6 +38,8 @@ export const handleNewRecurringBooking = async function (
 
   let luckyUsers;
 
+  const privateLinkSeries: PrivateLinkSeriesContext = { reservation: null };
+
   const handleBookingMeta = {
     userId: input.userId,
     platformClientId: input.platformClientId,
@@ -67,6 +69,7 @@ export const handleNewRecurringBooking = async function (
         forcedSlug: input.forcedSlug as string | undefined,
         ...handleBookingMeta,
       },
+      privateLinkSeries,
     });
     luckyUsers = firstBookingResult.luckyUsers;
   }
@@ -110,6 +113,7 @@ export const handleNewRecurringBooking = async function (
         forcedSlug: input.forcedSlug as string | undefined,
         ...handleBookingMeta,
       },
+      privateLinkSeries,
     });
 
     const eachRecurringBooking = await promiseEachRecurringBooking;

@@ -3,14 +3,19 @@ import { ErrorCode } from "@calcom/lib/errorCodes";
 import { validateHashedLinkData } from "@calcom/lib/hashedLinksUtils";
 import logger from "@calcom/lib/logger";
 import { safeStringify } from "@calcom/lib/safeStringify";
-
-import { HashedLinkRepository } from "../repository/HashedLinkRepository";
-import { type HashedLinkInputType } from "../repository/HashedLinkRepository";
+import { type HashedLinkInputType, HashedLinkRepository } from "../repository/HashedLinkRepository";
 
 type NormalizedLink = {
   link: string;
   expiresAt: Date | null;
   maxUsageCount?: number | null;
+};
+
+export type PrivateLinkReservation = {
+  hashedLinkId: number;
+  link: string;
+  eventTypeId: number;
+  usageReserved: boolean;
 };
 
 interface HashedLinkServiceDeps {
@@ -110,26 +115,69 @@ export class HashedLinkService {
   }
 
   /**
-   * Validates a link and increments usage count if valid
-   * Handles both time-based and usage-based expiration with timezone awareness
-   * @param linkId - The hashed link ID to validate
-   * @returns The validated link data
-   * @throws Error with ErrorCode.PrivateLinkExpired if link is expired or invalid
+   * Authorizes a booking made through a private link and reserves one use of it.
+   * Must be called before the booking is stored: the reservation is the authorization, so a link that is
+   * missing, belongs to another event type, is expired, or has no uses left never yields a reservation.
+   * @param link - The hashed link presented by the booker
+   * @param eventTypeId - The event type being booked
+   * @param dryRun - Validate only, without taking a use
+   * @throws Error with ErrorCode.PrivateLinkExpired if the link cannot be used for this event type
    */
-  async validateAndIncrementUsage(linkId: string) {
-    const hashedLink = await this.validate(linkId);
-    if (hashedLink.expiresAt) return hashedLink; // Time-based links don't need usage count increment
-
-    if (hashedLink.maxUsageCount && hashedLink.maxUsageCount > 0) {
-      try {
-        await this.hashedLinkRepository.incrementUsage(hashedLink.id, hashedLink.maxUsageCount);
-      } catch (e) {
-        logger.error("Error incrementing usage for hashed link", safeStringify(e));
-        throw new Error(ErrorCode.PrivateLinkExpired);
-      }
+  async reserveForBooking({
+    link,
+    eventTypeId,
+    dryRun = false,
+  }: {
+    link: string | null | undefined;
+    eventTypeId: number;
+    dryRun?: boolean;
+  }): Promise<PrivateLinkReservation> {
+    if (!link) {
+      throw new Error(ErrorCode.PrivateLinkExpired);
     }
 
-    return hashedLink;
+    const hashedLink = await this.hashedLinkRepository.findLinkWithValidationData(link);
+    if (!hashedLink || hashedLink.eventTypeId !== eventTypeId) {
+      throw new Error(ErrorCode.PrivateLinkExpired);
+    }
+
+    validateHashedLinkData(hashedLink);
+
+    const reservation: PrivateLinkReservation = {
+      hashedLinkId: hashedLink.id,
+      link: hashedLink.link,
+      eventTypeId: hashedLink.eventTypeId,
+      usageReserved: false,
+    };
+
+    const { maxUsageCount } = hashedLink;
+    // Time-based links are not usage limited
+    if (dryRun || hashedLink.expiresAt || !maxUsageCount || maxUsageCount <= 0) {
+      return reservation;
+    }
+
+    const reserved = await this.hashedLinkRepository.reserveUsage({
+      id: hashedLink.id,
+      eventTypeId: hashedLink.eventTypeId,
+      maxUsageCount,
+    });
+    if (reserved !== 1) {
+      throw new Error(ErrorCode.PrivateLinkExpired);
+    }
+
+    return { ...reservation, usageReserved: true };
+  }
+
+  /**
+   * Returns a use taken by reserveForBooking when the booking it was reserved for was not stored.
+   */
+  async releaseReservation(reservation: PrivateLinkReservation) {
+    if (!reservation.usageReserved) return;
+    try {
+      await this.hashedLinkRepository.releaseUsage(reservation.hashedLinkId);
+    } catch (e) {
+      logger.error("Error releasing reserved use of hashed link", safeStringify(e));
+    }
   }
 
   async findLinkWithDetails(linkId: string) {

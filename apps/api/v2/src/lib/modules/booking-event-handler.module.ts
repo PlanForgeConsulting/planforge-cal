@@ -1,7 +1,6 @@
 import { Module, Scope } from "@nestjs/common";
 import { Logger } from "@/lib/logger.bridge";
 import { BookingEventHandlerService } from "@/lib/services/booking-event-handler.service";
-import { HashedLinkService } from "@/lib/services/hashed-link.service";
 import { TaskerService } from "@/lib/services/tasker.service";
 
 @Module({
@@ -14,7 +13,6 @@ import { TaskerService } from "@/lib/services/tasker.service";
       scope: Scope.TRANSIENT,
     },
     TaskerService,
-    HashedLinkService,
     BookingEventHandlerService,
   ],
   exports: [BookingEventHandlerService],

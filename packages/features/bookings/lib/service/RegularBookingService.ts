@@ -38,7 +38,10 @@ import {
 import { getUsernameList } from "@calcom/features/eventtypes/lib/defaultEvents";
 import { getEventName, updateHostInEventName } from "@calcom/features/eventtypes/lib/eventNaming";
 import { getFullName } from "@calcom/features/form-builder/utils";
-import type { HashedLinkService } from "@calcom/features/hashedLink/lib/service/HashedLinkService";
+import type {
+  HashedLinkService,
+  PrivateLinkReservation,
+} from "@calcom/features/hashedLink/lib/service/HashedLinkService";
 import { ProfileRepository } from "@calcom/features/profile/repositories/ProfileRepository";
 import { handleAnalyticsEvents } from "@calcom/features/tasker/tasks/analytics/handleAnalyticsEvents";
 import type { UserRepository } from "@calcom/features/users/repositories/UserRepository";
@@ -432,6 +435,46 @@ export interface IBookingServiceDependencies {
   webhookProducer: IWebhookProducerService;
 }
 
+/**
+ * Shared by every occurrence of one recurring series so the series takes a single private link use.
+ * Only server-side callers (RecurringBookingService) can provide it; it never comes from the request body.
+ */
+export type PrivateLinkSeriesContext = {
+  reservation: PrivateLinkReservation | null;
+};
+
+async function reservePrivateLinkForBooking({
+  hashedLinkService,
+  link,
+  eventTypeId,
+  isDryRun,
+  series,
+}: {
+  hashedLinkService: HashedLinkService;
+  link: string | null;
+  eventTypeId: number;
+  isDryRun: boolean;
+  series?: PrivateLinkSeriesContext;
+}): Promise<{ reservation: PrivateLinkReservation; isOwnReservation: boolean }> {
+  const seriesReservation = series?.reservation;
+  if (seriesReservation && seriesReservation.link === link && seriesReservation.eventTypeId === eventTypeId) {
+    return { reservation: seriesReservation, isOwnReservation: false };
+  }
+
+  try {
+    const reservation = await hashedLinkService.reserveForBooking({ link, eventTypeId, dryRun: isDryRun });
+    if (series && !isDryRun) {
+      series.reservation = reservation;
+    }
+    return { reservation, isOwnReservation: true };
+  } catch (error) {
+    if (error instanceof Error && error.message === ErrorCode.PrivateLinkExpired) {
+      throw new HttpError({ statusCode: 403, message: ErrorCode.PrivateLinkExpired });
+    }
+    throw error;
+  }
+}
+
 async function validateRescheduleRestrictions({
   rescheduleUid,
   userId,
@@ -485,7 +528,7 @@ async function validateRescheduleRestrictions({
 
 async function handler(
   this: RegularBookingService,
-  input: BookingHandlerInput,
+  input: BookingHandlerInput & { privateLinkSeries?: PrivateLinkSeriesContext },
   deps: IBookingServiceDependencies,
   bookingDataSchemaGetter: BookingDataSchemaGetter = getBookingDataSchema
 ) {
@@ -1421,7 +1464,6 @@ async function handler(
       platformBookingUrl,
     })
     .withOrganization(organizerOrganizationId)
-    .withHashedLink(hasHashedBookingLink ? (reqBody.hashedLink ?? null) : null)
     .withRecurring(computedRecurringEvent ?? undefined)
     .withRecurringEventId(input.bookingData.thirdPartyRecurringEventId)
     .withTeam(
@@ -1580,6 +1622,25 @@ async function handler(
         : null,
     };
   }
+
+  // A presented private link must be authorized and a use reserved before anything is stored,
+  // even when the client does not flag the request as a private link booking.
+  const presentedPrivateLink = reqBody.hashedLink || null;
+  const privateLinkAuthorization =
+    hasHashedBookingLink || presentedPrivateLink
+      ? await reservePrivateLinkForBooking({
+          hashedLinkService: deps.hashedLinkService,
+          link: presentedPrivateLink,
+          eventTypeId: eventType.id,
+          isDryRun,
+          series: input.privateLinkSeries,
+        })
+      : null;
+  const privateLinkReservation = privateLinkAuthorization?.reservation ?? null;
+
+  evt = CalendarEventBuilder.fromEvent(evt)
+    .withHashedLink(privateLinkReservation?.link ?? null)
+    .build();
 
   // For seats, if the booking already exists then we want to add the new attendee to the existing booking
   if (eventType.seatsPerTimeSlot) {
@@ -1816,6 +1877,10 @@ async function handler(
       };
     }
   } catch (_err) {
+    // createBooking writes in a single transaction, so while `booking` is unset nothing was stored
+    if (!booking && privateLinkAuthorization?.isOwnReservation) {
+      await deps.hashedLinkService.releaseReservation(privateLinkAuthorization.reservation);
+    }
     const err = getServerErrorFromUnknown(_err);
     tracingLogger.error(`Booking ${eventTypeId} failed`, "Error when saving booking to db", err.message);
     if (err.cause && typeof err.cause === "object" && "code" in err.cause && err.cause.code === "P2002") {
@@ -2220,7 +2285,7 @@ async function handler(
       userEmail: booking.user?.email ?? null,
     },
     organizerUser,
-    hashedLink: hasHashedBookingLink ? (reqBody.hashedLink ?? null) : null,
+    hashedLink: privateLinkReservation?.link ?? null,
     isDryRun,
     bookerEmail,
     bookerName: fullName,
@@ -2650,11 +2715,16 @@ export class RegularBookingService implements IBookingService {
     }
   }
 
-  async createBooking(input: { bookingData: CreateRegularBookingData; bookingMeta?: CreateBookingMeta }) {
+  async createBooking(input: {
+    bookingData: CreateRegularBookingData;
+    bookingMeta?: CreateBookingMeta;
+    privateLinkSeries?: PrivateLinkSeriesContext;
+  }) {
     return handler.bind(this)(
       {
         bookingData: input.bookingData,
         ...input.bookingMeta,
+        privateLinkSeries: input.privateLinkSeries,
       },
       this.deps
     );
