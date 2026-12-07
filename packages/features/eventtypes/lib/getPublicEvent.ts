@@ -67,6 +67,20 @@ const userSelect = {
   defaultScheduleId: true,
 } satisfies Prisma.UserSelect;
 
+// User and team metadata hold billing identifiers (e.g. stripeCustomerId, subscriptionId) and pending
+// email changes. They are selected for server-side derivations only and must never reach the booker.
+function omitMetadata<T extends { metadata: unknown }>({
+  metadata: _metadata,
+  ...rest
+}: T): Omit<T, "metadata"> {
+  return rest;
+}
+
+function withoutOrganizationMetadata<T extends { organization?: object | null }>(profile: T) {
+  if (!profile.organization) return profile;
+  return { ...profile, organization: { ...profile.organization, metadata: {} } };
+}
+
 export const getPublicEventSelect = (fetchAllUsers: boolean) => {
   return {
     id: true,
@@ -266,12 +280,14 @@ export async function getEventTypeHosts({
   const usersAsHosts = hosts.map((host) => host.user);
 
   // Enrich users in a single batch call
-  const enrichedUsers = await new UserRepository(prisma).enrichUsersWithTheirProfiles(usersAsHosts);
+  const enrichedUsers = await new UserRepository(prisma).enrichUsersWithTheirProfileExcludingOrgMetadata(
+    usersAsHosts
+  );
 
   // Map enriched users back to the hosts
   const enrichedHosts = hosts.map((host, index) => ({
     ...host,
-    user: enrichedUsers[index],
+    user: omitMetadata(enrichedUsers[index]),
   }));
 
   return {
@@ -349,7 +365,7 @@ export const getPublicEvent = async (
         weekStart: user.weekStart,
         brandColor: user.brandColor,
         darkBrandColor: user.darkBrandColor,
-        profile: user.profile,
+        profile: withoutOrganizationMetadata(user.profile),
         bookerUrl: getBookerBaseUrlSync(user.profile?.organization?.slug ?? null),
       })),
       users: fetchAllUsers
@@ -360,7 +376,7 @@ export const getPublicEvent = async (
             weekStart: user.weekStart,
             brandColor: user.brandColor,
             darkBrandColor: user.darkBrandColor,
-            profile: user.profile,
+            profile: withoutOrganizationMetadata(user.profile),
             bookerUrl: getBookerBaseUrlSync(user.profile?.organization?.slug ?? null),
           }))
         : undefined,
@@ -463,9 +479,10 @@ export const getPublicEvent = async (
   const eventMetaData = eventTypeMetaDataSchemaWithTypedApps.parse(event.metadata || {});
   const teamMetadata = teamMetadataSchema.parse(event.team?.metadata || {});
   const usersAsHosts = event.hosts.map((host) => host.user);
+  const userRepository = new UserRepository(prisma);
 
   // Enrich users in a single batch call
-  const enrichedUsers = await new UserRepository(prisma).enrichUsersWithTheirProfiles(usersAsHosts);
+  const enrichedUsers = await userRepository.enrichUsersWithTheirProfileExcludingOrgMetadata(usersAsHosts);
 
   // Map enriched users back to the hosts
   const hosts = event.hosts.map((host, index) => ({
@@ -476,7 +493,7 @@ export const getPublicEvent = async (
   const eventWithUserProfiles = {
     ...event,
     owner: event.owner
-      ? await new UserRepository(prisma).enrichUserWithItsProfile({
+      ? await userRepository.enrichUserWithItsProfileExcludingOrgMetadata({
           user: event.owner,
         })
       : null,
@@ -555,8 +572,14 @@ export const getPublicEvent = async (
     users = [];
   }
 
+  const publicHosts = hosts.map((host) => ({ ...host, user: omitMetadata(host.user) }));
+
   return {
     ...eventWithUserProfiles,
+    owner: eventWithUserProfiles.owner ? omitMetadata(eventWithUserProfiles.owner) : null,
+    team: eventWithUserProfiles.team ? omitMetadata(eventWithUserProfiles.team) : null,
+    subsetOfHosts: publicHosts,
+    hosts: fetchAllUsers ? publicHosts : undefined,
     bookerLayouts: bookerLayoutsSchema.parse(eventMetaData?.bookerLayouts || null),
     description: markdownToSafeHTML(eventWithUserProfiles.description),
     metadata: eventMetaData,
@@ -708,7 +731,9 @@ async function getOwnerFromUsersArray(prisma: PrismaClient, eventTypeId: number)
   if (!users.length) return null;
 
   // Batch enrich users in a single call
-  const enrichedUsers = await new UserRepository(prisma).enrichUsersWithTheirProfiles(users);
+  const enrichedUsers = await new UserRepository(prisma).enrichUsersWithTheirProfileExcludingOrgMetadata(
+    users
+  );
 
   // Map the enriched users back to include the organization info
   const usersWithUserProfile = enrichedUsers.map((user) => ({
@@ -764,6 +789,9 @@ export const processEventDataShared = async ({
 
   return {
     ...eventData,
+    owner: eventData.owner ? omitMetadata(eventData.owner) : null,
+    team: eventData.team ? omitMetadata(eventData.team) : null,
+    hosts: eventData.hosts.map((host) => ({ ...host, user: omitMetadata(host.user) })),
     bookerLayouts: bookerLayoutsSchema.parse(metadata?.bookerLayouts || null),
     description: markdownToSafeHTML(eventData.description),
     metadata,
