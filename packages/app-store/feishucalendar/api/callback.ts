@@ -20,6 +20,11 @@ const callbackQuerySchema = z.object({
 });
 
 async function getHandler(req: NextApiRequest, res: NextApiResponse) {
+  const userId = req.session?.user?.id;
+  if (!userId) {
+    return res.status(401).json({ message: "You must be logged in to do this" });
+  }
+
   const { code } = callbackQuerySchema.parse(req.query);
   const state = decodeOAuthState(req);
 
@@ -62,33 +67,34 @@ async function getHandler(req: NextApiRequest, res: NextApiResponse) {
      */
     const currentCredential = await prisma.credential.findFirst({
       where: {
-        userId: req.session?.user.id,
+        userId,
         type: "feishu_calendar",
       },
+      select: { id: true },
     });
 
-    if (!currentCredential) {
-      await prisma.credential.create({
-        data: {
-          type: "feishu_calendar",
-          key,
-          userId: req.session?.user.id,
-          appId: "feishu-calendar",
-        },
-      });
-    } else {
-      await prisma.credential.update({
-        data: {
-          type: "feishu_calendar",
-          key,
-          userId: req.session?.user.id,
-          appId: "feishu-calendar",
-        },
-        where: {
-          id: currentCredential.id,
-        },
-      });
-    }
+    const credential = currentCredential
+      ? await prisma.credential.update({
+          data: {
+            type: "feishu_calendar",
+            key,
+            appId: "feishu-calendar",
+          },
+          where: {
+            id: currentCredential.id,
+            userId,
+          },
+          select: { id: true },
+        })
+      : await prisma.credential.create({
+          data: {
+            type: "feishu_calendar",
+            key,
+            userId,
+            appId: "feishu-calendar",
+          },
+          select: { id: true },
+        });
 
     const primaryCalendarResponse = await fetch(
       `https://${FEISHU_HOST}/open-apis/calendar/v4/calendars/primary`,
@@ -104,13 +110,13 @@ async function getHandler(req: NextApiRequest, res: NextApiResponse) {
     if (primaryCalendarResponse.status === 200) {
       const primaryCalendar = await primaryCalendarResponse.json();
 
-      if (primaryCalendar.data.calendars.calendar.calendar_id && req.session?.user?.id) {
+      if (primaryCalendar.data.calendars.calendar.calendar_id) {
         await prisma.selectedCalendar.create({
           data: {
-            userId: req.session?.user.id,
+            userId,
             integration: "feishu_calendar",
             externalId: primaryCalendar.data.calendars.calendar.calendar_id as string,
-            credentialId: currentCredential?.id,
+            credentialId: credential.id,
           },
         });
       }
