@@ -10,15 +10,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * another event that was not on the link.
  */
 const HOST_USERNAME = "plh-9f0e-username";
-const HOST_DISPLAY_NAME = "Casey Organizer";
-const HOST_ID = 4242;
 const PERSONAL_LINK = "plh-9f0e-token";
 const PRIVATE_SLUG = "private-intro";
 const PRIVATE_TITLE = "Private intro";
 const PUBLIC_CONSULT_SLUG = "public-consult";
 const PUBLIC_WORKSHOP_SLUG = "public-workshop";
 const TEAM_SLUG = "plh-9f0e-team";
-const TEAM_NAME = "Northwind Team";
 const TEAM_LINK = "plh-9f0e-team-token";
 const TEAM_PRIVATE_SLUG = "team-private-intake";
 const TEAM_PRIVATE_TITLE = "Team private intake";
