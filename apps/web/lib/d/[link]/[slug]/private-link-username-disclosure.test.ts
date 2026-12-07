@@ -300,9 +300,9 @@ vi.mock("@calcom/prisma", () => {
         const meetingSlug = args.select?.eventTypes?.where?.slug;
         let match = null;
         if (meetingSlug === TEAM_PRIVATE_SLUG) {
-          match = teamPageEvent(200, TEAM_PRIVATE_SLUG, "Team private intake", true);
+          match = teamPageEvent(200, "Team private intake", true);
         } else if (meetingSlug === TEAM_PUBLIC_SLUG) {
-          match = teamPageEvent(201, TEAM_PUBLIC_SLUG, "Team public sync", false);
+          match = teamPageEvent(201, "Team public sync", false);
         }
         return {
           id: teamRecord.id,
@@ -326,7 +326,7 @@ vi.mock("@calcom/prisma", () => {
     },
   };
 
-  function teamPageEvent(id: number, slug: string, title: string, hidden: boolean) {
+  function teamPageEvent(id: number, title: string, hidden: boolean) {
     return {
       id,
       title,
