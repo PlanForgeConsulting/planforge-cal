@@ -25,6 +25,7 @@ export type UseScheduleWithCacheArgs = {
   teamMemberEmail?: string | null;
   useApiV2?: boolean;
   enabled?: boolean;
+  isPrivateLink?: boolean;
   /***
    * Required when prefetching is needed
    */
@@ -63,6 +64,7 @@ export const useSchedule = ({
   teamMemberEmail,
   useApiV2 = false,
   enabled: enabledProp = true,
+  isPrivateLink = false,
   bookerLayout,
 }: UseScheduleWithCacheArgs) => {
   const bookerState = useBookerStore((state) => state.state);
@@ -85,13 +87,19 @@ export const useSchedule = ({
   // Also, a reuse through Headless Router could completely change the availability as different team members are selected and thus it is unnecessary to fetch the schedule
   const skipGetSchedule = searchParams?.get("cal.skipSlotsFetch") === "true";
   const embedConnectVersion = searchParams?.get("cal.embed.connectVersion") || "0";
+  // Private link pages are never given the host username, so the event can only be identified by its id.
+  const isEventTypeIdLookup = isPrivateLink && !!eventId;
   const input = {
     isTeamEvent,
-    usernameList: getUsernameList(username ?? ""),
-    // Prioritize slug over id, since slug is the first value we get available.
-    // If we have a slug, we don't need to fetch the id.
-    // TODO: are queries using eventTypeId faster? Even tho we lost time fetching the id with the slug.
-    ...(eventSlug ? { eventTypeSlug: eventSlug } : { eventTypeId: eventId ?? 0 }),
+    ...(isEventTypeIdLookup
+      ? { eventTypeId: eventId }
+      : {
+          usernameList: getUsernameList(username ?? ""),
+          // Prioritize slug over id, since slug is the first value we get available.
+          // If we have a slug, we don't need to fetch the id.
+          // TODO: are queries using eventTypeId faster? Even tho we lost time fetching the id with the slug.
+          ...(eventSlug ? { eventTypeSlug: eventSlug } : { eventTypeId: eventId ?? 0 }),
+        }),
     // @TODO: Old code fetched 2 days ago if we were fetching the current month.
     // Do we want / need to keep that behavior?
     startTime,
@@ -127,7 +135,7 @@ export const useSchedule = ({
     refetchInterval: PUBLIC_QUERY_AVAILABLE_SLOTS_INTERVAL_SECONDS * 1000,
     enabled:
       !skipGetSchedule &&
-      Boolean(username) &&
+      (Boolean(username) || isEventTypeIdLookup) &&
       Boolean(month) &&
       Boolean(timezone) &&
       // Should only wait for one or the other, not both.

@@ -11,6 +11,7 @@ import { UserRepository } from "@calcom/features/users/repositories/UserReposito
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
 import { RedirectType } from "@calcom/prisma/enums";
+import type { UserProfile } from "@calcom/types/UserProfile";
 import { getRedirectWithOriginAndSearchString } from "@lib/handleOrgRedirect";
 import type { inferSSRProps } from "@lib/types/inferSSRProps";
 import type { EmbedProps } from "app/WithEmbedSSR";
@@ -122,25 +123,28 @@ async function getUserPageProps(context: GetServerSidePropsContext) {
     session?.user?.id
   );
 
-  if (!eventData) {
+  // The link only authorizes its own event type; a different slug in the URL must not load another event of the same host.
+  // Dynamic group events (the only ones without top-level bookerLayouts) never match an event type id.
+  if (!eventData || eventData.id !== hashedLink.eventTypeId || !("bookerLayouts" in eventData)) {
     return notFound;
   }
+
+  const privateEventData = withoutAccountIdentifiers(eventData);
 
   const useApiV2 = false;
 
   return {
     props: {
       useApiV2,
-      eventData,
-      entity: eventData.entity,
+      eventData: privateEventData,
+      entity: privateEventData.entity,
       duration: getMultipleDurationValue(
-        eventData.metadata?.multipleDuration,
+        privateEventData.metadata?.multipleDuration,
         queryDuration,
-        eventData.length
+        privateEventData.length
       ),
-      durationConfig: eventData.metadata?.multipleDuration ?? [],
-      booking,
-      user: name,
+      durationConfig: privateEventData.metadata?.multipleDuration ?? [],
+      booking: booking?.user ? { ...booking, user: { ...booking.user, username: null } } : booking,
       slug,
       isBrandingHidden: hideBranding,
       // Sending the team event from the server, because this template file
@@ -152,6 +156,40 @@ async function getUserPageProps(context: GetServerSidePropsContext) {
 }
 
 const paramsSchema = z.object({ link: z.string(), slug: z.string().transform((s) => slugify(s)) });
+
+type PublicEvent = Extract<
+  NonNullable<Awaited<ReturnType<typeof EventRepository.getPublicEvent>>>,
+  { bookerLayouts: unknown }
+>;
+
+// Users enriched with their profile carry the username in three places: the user, the profile and nonProfileUsername.
+function withoutUserIdentifiers<T extends { username: string | null; profile: UserProfile }>(user: T) {
+  return {
+    ...user,
+    username: null,
+    nonProfileUsername: null,
+    profile: { ...user.profile, username: "" },
+  };
+}
+
+// A private link exists so its recipient cannot tell which account it belongs to. Usernames and team slugs
+// each open a public page listing the host's other events, so none of them may reach the browser.
+function withoutAccountIdentifiers(eventData: PublicEvent): PublicEvent {
+  return {
+    ...eventData,
+    owner: eventData.owner ? withoutUserIdentifiers(eventData.owner) : null,
+    subsetOfHosts: eventData.subsetOfHosts.map((host) => ({
+      ...host,
+      user: withoutUserIdentifiers(host.user),
+    })),
+    hosts: eventData.hosts?.map((host) => ({ ...host, user: withoutUserIdentifiers(host.user) })),
+    subsetOfUsers: eventData.subsetOfUsers.map(withoutUserIdentifiers),
+    users: eventData.users?.map(withoutUserIdentifiers),
+    team: eventData.team ? { ...eventData.team, slug: null, metadata: null } : null,
+    profile: { ...eventData.profile, username: null },
+    entity: { ...eventData.entity, teamSlug: null },
+  };
+}
 
 // Booker page fetches a tiny bit of data server side, to determine early
 // whether the page should show an away state or dynamic booking not allowed.

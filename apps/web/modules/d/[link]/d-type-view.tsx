@@ -10,7 +10,6 @@ import BookingPageErrorBoundary from "@components/error/BookingPageErrorBoundary
 export default function Type({
   slug,
   isEmbed,
-  user,
   booking,
   isBrandingHidden,
   isTeamEvent,
@@ -26,7 +25,7 @@ export default function Type({
       <main className={getBookerWrapperClasses({ isEmbed: !!isEmbed })}>
         <Booker
           eventData={eventData}
-          username={user}
+          username=""
           eventSlug={slug}
           bookingData={booking}
           hideBranding={isBrandingHidden}

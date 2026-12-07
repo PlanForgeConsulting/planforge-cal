@@ -70,6 +70,7 @@ export const useScheduleForEvent = ({
   teamMemberEmail,
   isTeamEvent,
   useApiV2 = true,
+  isPrivateLink,
   bookerLayout,
 }: {
   username?: string | null;
@@ -84,6 +85,7 @@ export const useScheduleForEvent = ({
   fromRedirectOfNonOrgLink?: boolean;
   isTeamEvent?: boolean;
   useApiV2?: boolean;
+  isPrivateLink?: boolean;
   /**
    * Required when prefetching is needed
    */
@@ -116,6 +118,7 @@ export const useScheduleForEvent = ({
     orgSlug,
     teamMemberEmail,
     useApiV2: useApiV2,
+    isPrivateLink,
     bookerLayout,
   });
 
