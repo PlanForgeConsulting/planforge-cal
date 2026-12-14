@@ -45,7 +45,11 @@ interface DecodedRefreshToken {
   clientId: string;
   codeChallenge?: string | null;
   codeChallengeMethod?: string | null;
+  grantId?: string;
+  jti?: string;
 }
+
+const REFRESH_GRANT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
 export class OAuthService {
   private readonly accessCodeRepository: AccessCodeRepository;
@@ -317,6 +321,20 @@ export class OAuthService {
       throw new ErrorWithCode(ErrorCode.BadRequest, pkceError.error, { reason: pkceError.reason });
     }
 
+    const grantId = this.generateOpaqueId();
+    const tokenId = this.generateOpaqueId();
+    const grantExpiresAt = new Date(Date.now() + REFRESH_GRANT_LIFETIME_MS);
+
+    await this.accessCodeRepository.createRefreshGrant({
+      id: grantId,
+      clientId,
+      userId: accessCode.userId,
+      teamId: accessCode.teamId,
+      scopes: accessCode.scopes,
+      currentTokenId: tokenId,
+      expiresAt: grantExpiresAt,
+    });
+
     const tokens = this.createTokens({
       clientId,
       userId: accessCode.userId,
@@ -324,6 +342,9 @@ export class OAuthService {
       scopes: accessCode.scopes,
       codeChallenge: accessCode.codeChallenge,
       codeChallengeMethod: accessCode.codeChallengeMethod,
+      grantId,
+      tokenId,
+      grantExpiresAt,
     });
 
     return tokens;
@@ -356,14 +377,41 @@ export class OAuthService {
       throw new ErrorWithCode(ErrorCode.BadRequest, "invalid_grant", { reason: "client_id_mismatch" });
     }
 
+    // Tokens issued before grants were stored server-side carry no grantId and cannot be revoked, so reject them.
+    if (typeof decodedToken.grantId !== "string" || typeof decodedToken.jti !== "string") {
+      throw new ErrorWithCode(ErrorCode.BadRequest, "invalid_grant", { reason: "invalid_refresh_token" });
+    }
+
+    const grant = await this.accessCodeRepository.findRefreshGrant(decodedToken.grantId, clientId);
+    if (!grant || grant.revokedAt || grant.expiresAt.getTime() <= Date.now()) {
+      throw new ErrorWithCode(ErrorCode.BadRequest, "invalid_grant", { reason: "invalid_refresh_token" });
+    }
+
     // Check approval status (allow owned PENDING clients for developer testing)
-    this.ensureClientIsApprovedOrOwnedPending(client, decodedToken.userId);
+    this.ensureClientIsApprovedOrOwnedPending(client, grant.userId);
+
+    const nextTokenId = this.generateOpaqueId();
+    const rotated = await this.accessCodeRepository.rotateRefreshGrant({
+      id: grant.id,
+      clientId,
+      presentedTokenId: decodedToken.jti,
+      nextTokenId,
+    });
+
+    if (!rotated) {
+      // RFC 9700 4.14.2: reuse of a rotated refresh token signals theft, so revoke the whole grant.
+      await this.accessCodeRepository.revokeRefreshGrant(grant.id, clientId);
+      throw new ErrorWithCode(ErrorCode.BadRequest, "invalid_grant", { reason: "invalid_refresh_token" });
+    }
 
     const tokens = this.createTokens({
       clientId,
-      userId: decodedToken.userId,
-      teamId: decodedToken.teamId,
-      scopes: decodedToken.scope,
+      userId: grant.userId,
+      teamId: grant.teamId,
+      scopes: grant.scopes,
+      grantId: grant.id,
+      tokenId: nextTokenId,
+      grantExpiresAt: grant.expiresAt,
     });
 
     return tokens;
@@ -415,6 +463,10 @@ export class OAuthService {
     return randomBytesValue.toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   }
 
+  private generateOpaqueId(): string {
+    return randomBytes(32).toString("base64url");
+  }
+
   private createTokens(input: {
     clientId: string;
     userId?: number | null;
@@ -422,6 +474,9 @@ export class OAuthService {
     scopes: AccessScope[];
     codeChallenge?: string | null;
     codeChallengeMethod?: string | null;
+    grantId: string;
+    tokenId: string;
+    grantExpiresAt: Date;
   }): OAuth2Tokens {
     const secretKey = process.env.CALENDSO_ENCRYPTION_KEY;
     if (!secretKey) {
@@ -444,6 +499,9 @@ export class OAuthService {
       scope: input.scopes,
       token_type: "Refresh Token",
       clientId: input.clientId,
+      grantId: input.grantId,
+      jti: input.tokenId,
+      exp: Math.floor(input.grantExpiresAt.getTime() / 1000),
       ...(input.codeChallenge && {
         codeChallenge: input.codeChallenge,
         codeChallengeMethod: input.codeChallengeMethod,
@@ -456,9 +514,7 @@ export class OAuthService {
       expiresIn: accessTokenExpiresIn,
     });
 
-    const refreshToken = jwt.sign(refreshTokenPayload, secretKey, {
-      expiresIn: 30 * 24 * 60 * 60, // 30 days
-    });
+    const refreshToken = jwt.sign(refreshTokenPayload, secretKey);
 
     return {
       accessToken,
