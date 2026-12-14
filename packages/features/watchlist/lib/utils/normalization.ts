@@ -104,36 +104,34 @@ export function normalizeUsername(username: string): string {
 }
 
 /**
- * Gets the wildcard pattern that could match a given domain.
+ * Gets every wildcard pattern that could match a given domain.
  * Used to check if a wildcard entry (*.domain.com) would block this domain.
  *
- * Simply strips the first part before the first `.` and adds `*.` prefix.
- * Only returns a pattern if the parent domain has at least 2 parts (to avoid *.com).
+ * A wildcard covers nested subdomains too (see domainMatchesWatchlistEntry), so every
+ * ancestor of the domain must be looked up, not only the immediate parent.
+ * Ancestors with fewer than 2 parts are skipped (to avoid *.com).
  *
  * Example:
  * - Input: "app.cal.com" -> Output: ["*.cal.com"]
- * - Input: "bloody-hell.cal.co.uk" -> Output: ["*.cal.co.uk"]
+ * - Input: "sub.app.cal.com" -> Output: ["*.app.cal.com", "*.cal.com"]
+ * - Input: "bloody-hell.cal.co.uk" -> Output: ["*.cal.co.uk", "*.co.uk"]
  * - Input: "cal.com" -> Output: [] (parent would be just "com")
  * - Input: "example.co.uk" -> Output: ["*.co.uk"]
  *
  * @param domain - Normalized domain (without @ prefix)
- * @returns Array with single wildcard pattern, or empty if no valid parent domain
+ * @returns Wildcard patterns from most to least specific, or empty if no valid parent domain
  */
 export function getWildcardPatternsForDomain(domain: string): string[] {
-  const firstDotIndex = domain.indexOf(".");
-
-  if (firstDotIndex === -1 || firstDotIndex === domain.length - 1) {
+  const labels = domain.split(".");
+  if (labels.some((label) => label === "")) {
     return [];
   }
 
-  const parentDomain = domain.slice(firstDotIndex + 1);
-
-  // Only return pattern if parent domain has at least one dot (e.g., "cal.com" not "com")
-  if (!parentDomain.includes(".")) {
-    return [];
+  const patterns: string[] = [];
+  for (let i = 1; i <= labels.length - 2; i++) {
+    patterns.push(`*.${labels.slice(i).join(".")}`);
   }
-
-  return [`*.${parentDomain}`];
+  return patterns;
 }
 
 /**
