@@ -526,12 +526,11 @@ export class WebhookRepository implements IWebhookRepository {
     const user = await this.userRepository.findUserTeams(userId);
 
     if (eventTypeId) {
-      const managedParentId = await this.eventTypeRepository.findParentEventTypeId(eventTypeId);
+      const readableParentId = await this.findParentEventTypeIdReadableBy(eventTypeId, userId);
 
-      if (managedParentId) {
-        // Include webhooks from both the event type and its parent (if active)
+      if (readableParentId) {
         whereConditions.push({
-          OR: [{ eventTypeId }, { eventTypeId: managedParentId, active: true }],
+          OR: [{ eventTypeId }, { eventTypeId: readableParentId, active: true }],
         });
       } else {
         whereConditions.push({ eventTypeId });
@@ -587,6 +586,40 @@ export class WebhookRepository implements IWebhookRepository {
       },
     });
 
-    return WebhookOutputMapper.toWebhookList(webhooks);
+    // Rows inherited from a managed parent are shown read-only; their signing secret belongs to the parent's owners.
+    return WebhookOutputMapper.toWebhookList(
+      eventTypeId
+        ? webhooks.map((webhook) =>
+            webhook.eventTypeId === eventTypeId ? webhook : { ...webhook, secret: null }
+          )
+        : webhooks
+    );
+  }
+
+  /**
+   * Owning a managed child event type does not grant access to the parent's webhooks:
+   * the parent is only returned when the user owns it or administers the parent's team.
+   */
+  private async findParentEventTypeIdReadableBy(eventTypeId: number, userId: number): Promise<number | null> {
+    const child = await this.prisma.eventType.findUnique({
+      where: { id: eventTypeId },
+      select: { parent: { select: { id: true, userId: true, teamId: true } } },
+    });
+    const parent = child?.parent;
+    if (!parent) return null;
+    if (parent.userId === userId) return parent.id;
+    if (!parent.teamId) return null;
+
+    const adminMembership = await this.prisma.membership.findFirst({
+      where: {
+        userId,
+        teamId: parent.teamId,
+        accepted: true,
+        role: { in: [MembershipRole.ADMIN, MembershipRole.OWNER] },
+      },
+      select: { id: true },
+    });
+
+    return adminMembership ? parent.id : null;
   }
 }
