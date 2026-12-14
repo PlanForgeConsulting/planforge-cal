@@ -24,10 +24,17 @@ import {
   Uri,
   WebCredentials,
   WellKnownFolderName,
+  XHRDefault,
 } from "ews-javascript-api";
 
 import { symmetricDecrypt } from "@calcom/lib/crypto";
 import logger from "@calcom/lib/logger";
+import {
+  assertPublicHost,
+  assertPublicHttpUrl,
+  getPublicOnlyAgents,
+  lookupPublicAddresses,
+} from "@calcom/lib/publicOnlyConnection";
 import type {
   Calendar,
   CalendarEvent,
@@ -195,15 +202,24 @@ class ExchangeCalendarService implements Calendar {
   }
 
   private async getExchangeService(): Promise<ExchangeService> {
+    assertPublicHttpUrl(this.payload.url);
+    const agents = getPublicOnlyAgents();
     const service: ExchangeService = new ExchangeService(this.payload.exchangeVersion);
     service.Credentials = new WebCredentials(this.payload.username, this.payload.password);
     service.Url = new Uri(this.payload.url);
     if (this.payload.authenticationMethod === ExchangeAuthentication.NTLM) {
       const { XhrApi } = await import("@ewsjs/xhr");
+      // The NTLM handshake replaces httpsAgent, so the lookup and redirect hooks carry the guard.
       const xhr = new XhrApi({
         rejectUnauthorized: false,
+        httpAgent: agents.http,
+        lookup: lookupPublicAddresses,
+        beforeRedirect: (options: { hostname?: string; host?: string }) =>
+          assertPublicHost(options.hostname ?? options.host),
       }).useNtlmAuthentication(this.payload.username, this.payload.password);
       service.XHRApi = xhr;
+    } else {
+      service.XHRApi = new XHRDefault({ agentHttp: agents.http, agentHttps: agents.https });
     }
     return service;
   }

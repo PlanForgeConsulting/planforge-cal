@@ -18,12 +18,14 @@ import {
   Uri,
   WebCredentials,
   WellKnownFolderName,
+  XHRDefault,
 } from "ews-javascript-api";
 
 import { symmetricDecrypt } from "@calcom/lib/crypto";
 // Probably don't need
 // import { CALENDAR_INTEGRATIONS_TYPES } from "@calcom/lib/integrations/calendar/constants/generals";
 import logger from "@calcom/lib/logger";
+import { assertPublicHttpUrl, getPublicOnlyAgents } from "@calcom/lib/publicOnlyConnection";
 import type {
   Calendar,
   CalendarEvent,
@@ -230,9 +232,12 @@ class ExchangeCalendarService implements Calendar {
   }
 
   private getExchangeService(): ExchangeService {
+    assertPublicHttpUrl(this.url);
+    const agents = getPublicOnlyAgents();
     const exch1 = new ExchangeService(this.exchangeVersion);
     exch1.Credentials = new WebCredentials(this.credentials.username, this.credentials.password);
     exch1.Url = new Uri(this.url);
+    exch1.XHRApi = new XHRDefault({ agentHttp: agents.http, agentHttps: agents.https });
     return exch1;
   }
 }
