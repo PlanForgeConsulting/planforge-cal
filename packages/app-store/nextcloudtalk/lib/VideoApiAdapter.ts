@@ -1,4 +1,3 @@
-import { stringify } from "node:querystring";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 
@@ -53,20 +52,19 @@ const NextcloudTalkVideoApiAdapter = (credential: CredentialPayload): VideoApiAd
         if (!refreshToken) {
           return null;
         }
-        const params = {
-          client_id: nextcloudTalkClientId,
-          client_secret: nextcloudTalkClientSecret,
-          refresh_token: refreshToken,
-          grant_type: "refresh_token",
-        };
-        const query = stringify(params);
-        return fetch(`${nextcloudTalkHost}/index.php/apps/oauth2/api/v1/token?${query}`, {
+        // Credentials go in the body so they never appear in request URLs or access logs.
+        return fetch(`${nextcloudTalkHost}/index.php/apps/oauth2/api/v1/token`, {
           method: "POST",
           headers: {
             Accept: "application/json",
             "Content-Type": "application/json",
           },
-          body: new URLSearchParams({}),
+          body: JSON.stringify({
+            client_id: nextcloudTalkClientId,
+            client_secret: nextcloudTalkClientSecret,
+            refresh_token: refreshToken,
+            grant_type: "refresh_token",
+          }),
         });
       },
       isTokenObjectUnusable: async function (response) {

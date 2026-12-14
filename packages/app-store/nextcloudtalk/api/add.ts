@@ -17,13 +17,12 @@ async function handler(req: NextApiRequest) {
   const appKeys = await getAppKeysFromSlug("nextcloudtalk");
   const hostUrl = appKeys.nextcloudTalkHost as string;
   const client_id = appKeys.nextcloudTalkClientId as string;
-  const client_secret = appKeys.nextcloudTalkClientSecret as string;
   const state = encodeOAuthState(req);
 
+  // The client secret must stay server-side: this URL is returned to the browser.
   const params = {
     response_type: "code",
     client_id,
-    client_secret,
     redirect_uri: `${WEBAPP_URL}/api/integrations/nextcloudtalk/callback`,
     state,
   };
