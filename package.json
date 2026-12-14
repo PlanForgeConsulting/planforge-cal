@@ -182,7 +182,7 @@
     "multer": "2.1.1",
     "flatted": "3.4.2",
     "socket.io-parser": "4.2.6",
-    "vite": "6.4.2",
+    "vite": "6.4.6",
     "defu": "6.1.5",
     "immutable": "3.8.3",
     "@hono/node-server": "1.19.13",
