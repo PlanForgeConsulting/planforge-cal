@@ -455,22 +455,23 @@ model User {
 
   /// @zod.import(["import { userMetadata } from '../../zod-utils'"]).custom.use(userMetadata)
   metadata           Json?
-  verified           Boolean?           @default(false)
-  role               UserPermissionRole @default(USER)
+  verified           Boolean?            @default(false)
+  role               UserPermissionRole  @default(USER)
   apiKeys            ApiKey[]
   accounts           Account[]
   sessions           Session[]
   Feedback           Feedback[]
-  ownedEventTypes    EventType[]        @relation("owner")
+  ownedEventTypes    EventType[]         @relation("owner")
   verifiedNumbers    VerifiedNumber[]
   verifiedEmails     VerifiedEmail[]
   hosts              Host[]
   // organizationId is deprecated. Instead, rely on the Profile to search profiles by organizationId and then get user from the profile.
   organizationId     Int?
-  organization       Team?              @relation("scope", fields: [organizationId], references: [id], onDelete: SetNull)
+  organization       Team?               @relation("scope", fields: [organizationId], references: [id], onDelete: SetNull)
   accessCodes        AccessCode[]
+  oAuthRefreshGrants OAuthRefreshGrant[]
   bookingRedirects   OutOfOfficeEntry[]
-  bookingRedirectsTo OutOfOfficeEntry[] @relation(name: "toUser")
+  bookingRedirectsTo OutOfOfficeEntry[]  @relation(name: "toUser")
 
   // Used to lock the user account
   locked                         Boolean                       @default(false)
@@ -596,6 +597,7 @@ model Team {
   apiKeys                ApiKey[]
   credentials            Credential[]
   accessCodes            AccessCode[]
+  oAuthRefreshGrants     OAuthRefreshGrant[]
   isOrganization         Boolean                 @default(false)
   organizationSettings   OrganizationSettings?
   instantMeetingTokens   InstantMeetingToken[]
@@ -1460,21 +1462,22 @@ enum OAuthClientStatus {
 }
 
 model OAuthClient {
-  clientId        String            @id @unique
+  clientId        String              @id @unique
   redirectUri     String
   clientSecret    String?
-  clientType      OAuthClientType   @default(CONFIDENTIAL)
+  clientType      OAuthClientType     @default(CONFIDENTIAL)
   name            String
   purpose         String?
   logo            String?
   websiteUrl      String?
   rejectionReason String?
-  isTrusted       Boolean           @default(false)
+  isTrusted       Boolean             @default(false)
   accessCodes     AccessCode[]
-  status          OAuthClientStatus @default(APPROVED)
+  refreshGrants   OAuthRefreshGrant[]
+  status          OAuthClientStatus   @default(APPROVED)
   userId          Int?
-  user            User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
-  createdAt       DateTime          @default(now())
+  user            User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt       DateTime            @default(now())
 
   @@index([userId])
 }
@@ -1492,6 +1495,25 @@ model AccessCode {
   team                Team?         @relation(fields: [teamId], references: [id], onDelete: Cascade)
   codeChallenge       String?
   codeChallengeMethod String?       @default("S256")
+}
+
+model OAuthRefreshGrant {
+  id             String        @id
+  clientId       String
+  client         OAuthClient   @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  userId         Int?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamId         Int?
+  team           Team?         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  scopes         AccessScope[]
+  currentTokenId String
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime      @default(now())
+
+  @@index([clientId])
+  @@index([userId])
+  @@index([teamId])
 }
 
 enum AccessScope {
