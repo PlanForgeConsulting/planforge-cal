@@ -151,7 +151,7 @@ export class ApiAuthStrategy extends PassportStrategy(BaseStrategy, "api-auth") 
     }
   }
 
-  async authenticateNextAuth(token: { email?: string | null }, request: ApiAuthGuardRequest) {
+  async authenticateNextAuth(token: { sub?: string }, request: ApiAuthGuardRequest) {
     const user = await this.nextAuthStrategy(token, request);
     return this.success(this.getSuccessUser(user));
   }
@@ -298,17 +298,18 @@ export class ApiAuthStrategy extends PassportStrategy(BaseStrategy, "api-auth") 
     return user;
   }
 
-  async nextAuthStrategy(token: { email?: string | null }, request: ApiAuthGuardRequest) {
-    if (!token.email) {
+  async nextAuthStrategy(token: { sub?: string }, request: ApiAuthGuardRequest) {
+    const userId = Number(token.sub);
+    if (!Number.isInteger(userId) || userId <= 0) {
       throw new UnauthorizedException(
-        "ApiAuthStrategy - next auth - Email not found in the authentication token."
+        "ApiAuthStrategy - next auth - User id not found in the authentication token."
       );
     }
 
-    const user = await this.userRepository.findByEmailWithProfile(token.email);
+    const user = await this.userRepository.findByIdWithProfile(userId);
     if (!user) {
       throw new UnauthorizedException(
-        "ApiAuthStrategy - next auth - User associated with the authentication token email not found."
+        "ApiAuthStrategy - next auth - User associated with the authentication token not found."
       );
     }
     const organizationId = this.usersService.getUserMainOrgId(user) as number;
