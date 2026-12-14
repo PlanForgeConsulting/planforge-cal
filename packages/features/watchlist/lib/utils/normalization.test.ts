@@ -120,8 +120,13 @@ describe("normalization", () => {
       expect(getWildcardPatternsForDomain("app.cal.com")).toEqual(["*.cal.com"]);
     });
 
-    test("should return single wildcard pattern for deeply nested subdomains", () => {
-      expect(getWildcardPatternsForDomain("sub.app.cal.com")).toEqual(["*.app.cal.com"]);
+    test("should return every ancestor wildcard pattern for deeply nested subdomains", () => {
+      expect(getWildcardPatternsForDomain("sub.app.cal.com")).toEqual(["*.app.cal.com", "*.cal.com"]);
+      expect(getWildcardPatternsForDomain("a.b.c.cal.com")).toEqual([
+        "*.b.c.cal.com",
+        "*.c.cal.com",
+        "*.cal.com",
+      ]);
     });
 
     test("should return empty array for a simple domain (no subdomains)", () => {
@@ -130,7 +135,7 @@ describe("normalization", () => {
 
     test("should handle multi-level TLDs correctly", () => {
       expect(getWildcardPatternsForDomain("example.co.uk")).toEqual(["*.co.uk"]);
-      expect(getWildcardPatternsForDomain("bloody-hell.cal.co.uk")).toEqual(["*.cal.co.uk"]);
+      expect(getWildcardPatternsForDomain("bloody-hell.cal.co.uk")).toEqual(["*.cal.co.uk", "*.co.uk"]);
     });
 
     test("should return empty array for single-part domain", () => {
