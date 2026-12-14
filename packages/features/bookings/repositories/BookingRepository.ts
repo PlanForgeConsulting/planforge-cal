@@ -1080,10 +1080,10 @@ export class BookingRepository implements IBookingRepository {
     const baseWhere: Prisma.BookingWhereInput = {
       status: BookingStatus.ACCEPTED,
       startTime: {
-        gte: startDate,
+        lte: endDate,
       },
       endTime: {
-        lte: endDate,
+        gt: startDate,
       },
       ...(excludedUid && {
         uid: {
@@ -1229,10 +1229,10 @@ export class BookingRepository implements IBookingRepository {
     const baseWhere: Prisma.BookingWhereInput = {
       status: BookingStatus.ACCEPTED,
       startTime: {
-        gte: startDate,
+        lte: endDate,
       },
       endTime: {
-        lte: endDate,
+        gt: startDate,
       },
       ...(excludedUid && {
         uid: {
@@ -1376,10 +1376,10 @@ export class BookingRepository implements IBookingRepository {
         status: BookingStatus.ACCEPTED,
         eventTypeId,
         startTime: {
-          gte: startDate,
+          lte: endDate,
         },
         endTime: {
-          lte: endDate,
+          gt: startDate,
         },
         uid: {
           not: excludedUid,
@@ -1437,8 +1437,8 @@ export class BookingRepository implements IBookingRepository {
       FROM "Booking"
       WHERE "status" = 'accepted'
         AND "eventTypeId" = ${eventId}
-        AND "startTime" >= ${startDate}
-        AND "endTime" <= ${endDate}
+        AND "startTime" <= ${endDate}
+        AND "endTime" > ${startDate}
         AND "uid" != ${rescheduleUid};
     `;
     } else {
@@ -1447,8 +1447,8 @@ export class BookingRepository implements IBookingRepository {
       FROM "Booking"
       WHERE "status" = 'accepted'
         AND "eventTypeId" = ${eventId}
-        AND "startTime" >= ${startDate}
-        AND "endTime" <= ${endDate};
+        AND "startTime" <= ${endDate}
+        AND "endTime" > ${startDate};
     `;
     }
 
