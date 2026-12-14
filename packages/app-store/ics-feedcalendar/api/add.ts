@@ -1,16 +1,24 @@
-import type { NextApiRequest, NextApiResponse } from "next";
-
+import process from "node:process";
 import { symmetricEncrypt } from "@calcom/lib/crypto";
 import logger from "@calcom/lib/logger";
 import prisma from "@calcom/prisma";
-
+import type { NextApiRequest, NextApiResponse } from "next";
 import getInstalledAppPath from "../../_utils/getInstalledAppPath";
 import appConfig from "../config.json";
 import { BuildCalendarService } from "../lib";
+import { MAX_ICS_FEED_URLS } from "../lib/feedLimits";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === "POST") {
     const { urls } = req.body;
+    if (
+      !Array.isArray(urls) ||
+      urls.length === 0 ||
+      urls.length > MAX_ICS_FEED_URLS ||
+      !urls.every((url) => typeof url === "string")
+    ) {
+      return res.status(400).json({ message: `Provide between 1 and ${MAX_ICS_FEED_URLS} ICS feed URLs` });
+    }
     // Get user
     const user = await prisma.user.findFirstOrThrow({
       where: {

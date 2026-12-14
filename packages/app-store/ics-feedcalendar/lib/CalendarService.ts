@@ -14,6 +14,7 @@ import type {
 } from "@calcom/types/Calendar";
 import type { CredentialPayload } from "@calcom/types/Credential";
 import ICAL from "ical.js";
+import { fetchIcsFeedText, MAX_ICS_FEED_URLS } from "./feedLimits";
 
 // for Apple's Travel Time feature only (for now)
 const getTravelDurationInSeconds = (vevent: ICAL.Component) => {
@@ -83,11 +84,20 @@ class ICSFeedCalendarService implements Calendar {
   }
 
   fetchCalendars = async (): Promise<{ url: string; vcalendar: ICAL.Component }[]> => {
-    const reqPromises = await Promise.allSettled(this.urls.map((x) => fetch(x).then((y) => [x, y])));
-    const reqs = reqPromises
-      .filter((x) => x.status === "fulfilled")
-      .map((x) => (x as PromiseFulfilledResult<[string, Response]>).value);
-    const res = await Promise.all(reqs.map((x) => x[1].text().then((y) => [x[0], y])));
+    if (this.urls.length > MAX_ICS_FEED_URLS) {
+      console.warn(
+        `ICS feed credential has ${this.urls.length} URLs; only the first ${MAX_ICS_FEED_URLS} are read`
+      );
+    }
+    const urls = this.urls.slice(0, MAX_ICS_FEED_URLS);
+    const reqPromises = await Promise.allSettled(
+      urls.map(async (url) => [url, await fetchIcsFeedText(url)] as [string, string])
+    );
+    const res = reqPromises.flatMap((x) => {
+      if (x.status === "fulfilled") return [x.value];
+      console.error("Error fetching calendar feed: ", x.reason);
+      return [];
+    });
     return res
       .map((x) => {
         try {
