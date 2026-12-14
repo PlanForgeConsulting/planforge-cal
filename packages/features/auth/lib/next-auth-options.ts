@@ -430,14 +430,47 @@ export const getOptions = ({
       log.debug("callbacks:jwt", safeStringify({ token, user, account, trigger, session }));
       // The data available in 'session' depends on what data was supplied in update method call of session
       if (trigger === "update") {
+        // The update payload is client-controlled, so identity fields are reloaded for the user
+        // already bound to this token instead of being copied from it.
+        const tokenUserId = Number(token.sub);
+        if (!Number.isInteger(tokenUserId) || tokenUserId <= 0) {
+          return token;
+        }
+        const userFromDb = await prisma.user.findFirst({
+          where: { id: tokenUserId },
+          select: { id: true, email: true, username: true, name: true, locale: true },
+        });
+        if (!userFromDb) {
+          return token;
+        }
+
+        let profileId = token.profileId ?? null;
+        let upId = token.upId ?? null;
+        const requestedUpId = session?.upId;
+        if (typeof requestedUpId === "string" && requestedUpId && requestedUpId !== upId) {
+          if (requestedUpId.startsWith("usr-")) {
+            if (requestedUpId === `usr-${userFromDb.id}`) {
+              upId = requestedUpId;
+              profileId = null;
+            }
+          } else {
+            const profiles = await ProfileRepository.findAllProfilesForUserIncludingMovedUser(userFromDb);
+            const requestedProfile = profiles.find((profile) => profile.upId === requestedUpId);
+            if (requestedProfile) {
+              upId = requestedProfile.upId;
+              profileId = requestedProfile.id ?? null;
+            }
+          }
+        }
+
         return {
           ...token,
-          profileId: session?.profileId ?? token.profileId ?? null,
-          upId: session?.upId ?? token.upId ?? null,
-          locale: session?.locale ?? token.locale ?? "en",
-          name: session?.name ?? token.name,
-          username: session?.username ?? token.username,
-          email: session?.email ?? token.email,
+          profileId,
+          upId,
+          locale: userFromDb.locale ?? token.locale ?? "en",
+          name: userFromDb.name,
+          username: userFromDb.username,
+          email: userFromDb.email,
         } as JWT;
       }
       const autoMergeIdentities = async () => {
