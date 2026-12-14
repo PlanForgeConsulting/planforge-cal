@@ -11,6 +11,7 @@ type EventType = Pick<NewBookingEventType, "bookingLimits" | "durationLimits" | 
 type InputProps = {
   eventType: EventType;
   reqBodyStart: string;
+  reqBodyEnd?: string;
   reqBodyRescheduleUid?: string;
 };
 
@@ -26,28 +27,41 @@ export class CheckBookingAndDurationLimitsService {
     "checkBookingAndDurationLimits"
   );
 
-  async _checkBookingAndDurationLimits({ eventType, reqBodyStart, reqBodyRescheduleUid }: InputProps) {
+  async _checkBookingAndDurationLimits({
+    eventType,
+    reqBodyStart,
+    reqBodyEnd,
+    reqBodyRescheduleUid,
+  }: InputProps) {
     if (
       Object.prototype.hasOwnProperty.call(eventType, "bookingLimits") ||
       Object.prototype.hasOwnProperty.call(eventType, "durationLimits")
     ) {
-      const startAsDate = dayjs(reqBodyStart).toDate();
-      if (eventType.bookingLimits && Object.keys(eventType.bookingLimits).length > 0) {
-        await this.dependencies.checkBookingLimitsService.checkBookingLimits(
-          eventType.bookingLimits as IntervalLimit,
-          startAsDate,
-          eventType.id,
-          reqBodyRescheduleUid,
-          eventType.schedule?.timeZone
-        );
+      const start = dayjs(reqBodyStart);
+      const anchorDates = [start.toDate()];
+      // A booking that runs into the next day/week/month/year also occupies that window's cap.
+      if (reqBodyEnd && dayjs(reqBodyEnd).isAfter(start)) {
+        anchorDates.push(dayjs(reqBodyEnd).subtract(1, "millisecond").toDate());
       }
-      if (eventType.durationLimits) {
-        await checkDurationLimits(
-          eventType.durationLimits as IntervalLimit,
-          startAsDate,
-          eventType.id,
-          reqBodyRescheduleUid
-        );
+
+      for (const anchorDate of anchorDates) {
+        if (eventType.bookingLimits && Object.keys(eventType.bookingLimits).length > 0) {
+          await this.dependencies.checkBookingLimitsService.checkBookingLimits(
+            eventType.bookingLimits as IntervalLimit,
+            anchorDate,
+            eventType.id,
+            reqBodyRescheduleUid,
+            eventType.schedule?.timeZone
+          );
+        }
+        if (eventType.durationLimits) {
+          await checkDurationLimits(
+            eventType.durationLimits as IntervalLimit,
+            anchorDate,
+            eventType.id,
+            reqBodyRescheduleUid
+          );
+        }
       }
     }
   }

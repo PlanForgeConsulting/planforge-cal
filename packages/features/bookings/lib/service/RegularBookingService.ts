@@ -817,6 +817,7 @@ async function handler(
     await deps.checkBookingAndDurationLimitsService.checkBookingAndDurationLimits({
       eventType,
       reqBodyStart: reqBody.start,
+      reqBodyEnd: reqBody.end,
       reqBodyRescheduleUid: reqBody.rescheduleUid,
     });
   }

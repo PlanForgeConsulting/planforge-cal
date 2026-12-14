@@ -145,7 +145,6 @@ const _getBusyTimesFromBookingLimits = async (params: {
       let totalBookings = 0;
 
       for (const booking of bookings) {
-        // consider booking part of period independent of end date
         if (!isBookingWithinPeriod(booking, periodStart, periodEnd, timeZone || "UTC")) {
           continue;
         }
@@ -225,7 +224,6 @@ const _getBusyTimesFromDurationLimits = async (
       let totalDuration = selectedDuration;
 
       for (const booking of bookings) {
-        // consider booking part of period independent of end date
         if (!isBookingWithinPeriod(booking, periodStart, periodEnd, timeZone || "UTC")) {
           continue;
         }

@@ -45,14 +45,20 @@ export function isBookingWithinPeriod(
   periodEnd: Dayjs,
   timeZone: string
 ) {
-  const { bookingDay, periodStartDay, periodEndDay } = extractDateParameters(
+  const { bookingStart, bookingDay, periodStartDay, periodEndDay } = extractDateParameters(
     booking,
     periodStart,
     periodEnd,
     timeZone
   );
 
-  return !(bookingDay < periodStartDay || bookingDay > periodEndDay);
+  const bookingEnd = dayjs(booking.end).tz(timeZone);
+  // End is exclusive: a booking ending exactly at midnight does not occupy the next day.
+  const bookingLastDay = bookingEnd.isAfter(bookingStart)
+    ? bookingEnd.subtract(1, "millisecond").format("YYYY-MM-DD")
+    : bookingDay;
+
+  return bookingDay <= periodEndDay && bookingLastDay >= periodStartDay;
 }
 
 /**
