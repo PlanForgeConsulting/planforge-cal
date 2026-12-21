@@ -6,6 +6,10 @@ import { getConfig as getVariantsConfig } from "./utils/variantsConfig";
 
 const nonEmptyString = () => z.string().refine((value: string) => value.trim().length > 0);
 
+// Names are copied into calendar invites and email headers, where line breaks act as delimiters.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const containsControlCharacters = (value: string) => /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value);
+
 type FieldTypeSchemaConfig<TInput = unknown, TPreprocessedOutput = unknown> = {
   preprocess: (data: {
     field: z.infer<typeof fieldSchema>;
@@ -185,6 +189,15 @@ export const fieldTypesSchemaMap = {
 
       if (!variantsConfig) {
         throw new Error("variantsConfig must be there for `name` field");
+      }
+
+      const nameParts =
+        typeof response === "string"
+          ? [response]
+          : Object.values((response ?? {}) as Record<string, unknown>);
+      if (nameParts.some((part) => typeof part === "string" && containsControlCharacters(part))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: m("Invalid string") });
+        return;
       }
 
       const fields =
