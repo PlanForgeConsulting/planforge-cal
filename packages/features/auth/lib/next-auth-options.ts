@@ -52,6 +52,7 @@ import type { Provider } from "next-auth/providers/index";
 import { getOrgUsernameFromEmail } from "../signup/utils/getOrgUsernameFromEmail";
 import { dub } from "./dub";
 import { ErrorCode } from "./ErrorCode";
+import { isEmailVerificationPending } from "./isEmailVerificationPending";
 import CalComAdapter from "./next-auth-custom-adapter";
 import { verifyPassword } from "./verifyPassword";
 
@@ -241,6 +242,22 @@ export async function authorizeCredentials(
       throw new Error(ErrorCode.IncorrectTwoFactorCode);
     }
   }
+
+  if (await isEmailVerificationPending(user)) {
+    // The original link may have expired and signup rejects the taken email, so this is the only way to get a fresh one.
+    try {
+      const { sendEmailVerification } = await import("./verifyEmail");
+      await sendEmailVerification({
+        email: user.email,
+        username: user.username ?? undefined,
+        language: user.locale ?? undefined,
+      });
+    } catch (error) {
+      log.warn("Could not resend verification email on login", safeStringify({ userId: user.id, error }));
+    }
+    throw new Error(ErrorCode.EmailNotVerified);
+  }
+
   // Check if the user you are logging into has any active teams
   const hasActiveTeams = checkIfUserBelongsToActiveTeam(user);
 

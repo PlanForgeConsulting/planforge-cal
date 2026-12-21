@@ -4,6 +4,7 @@ import { MembershipRepository } from "@calcom/features/membership/repositories/M
 import { ProfileRepository } from "@calcom/features/profile/repositories/ProfileRepository";
 import { UserRepository } from "@calcom/features/users/repositories/UserRepository";
 import { prisma } from "@calcom/prisma";
+import { isEmailVerificationPending } from "./isEmailVerificationPending";
 
 const ONBOARDING_INTRODUCED_AT = dayjs("September 1 2021").toISOString();
 
@@ -48,19 +49,11 @@ export async function checkOnboardingRedirect(
     return null;
   }
 
-  // Check email verification if needed
-  const featuresRepository = new FeaturesRepository(prisma);
-
-  if (options?.checkEmailVerification) {
-    const emailVerificationEnabled =
-      await featuresRepository.checkIfFeatureIsEnabledGlobally("email-verification");
-
-    if (!user.emailVerified && user.identityProvider === "CAL" && emailVerificationEnabled) {
-      // User needs email verification, redirect to verification page
-      return "/auth/verify-email";
-    }
+  if (options?.checkEmailVerification && (await isEmailVerificationPending(user))) {
+    return "/auth/verify-email";
   }
 
+  const featuresRepository = new FeaturesRepository(prisma);
   // Determine which onboarding path to use
   const onboardingV3Enabled = await featuresRepository.checkIfFeatureIsEnabledGlobally("onboarding-v3");
 

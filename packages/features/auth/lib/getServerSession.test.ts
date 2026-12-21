@@ -26,6 +26,13 @@ vi.mock("@calcom/lib/getAvatarUrl", createAvatarUrlMock);
 vi.mock("@calcom/lib/safeStringify", createSafeStringifyMock);
 vi.mock("next-auth/jwt", createGetTokenMock);
 
+const mockCheckIfFeatureIsEnabledGlobally = vi.fn();
+vi.mock("@calcom/features/flags/features.repository", () => ({
+  FeaturesRepository: vi.fn().mockImplementation(function () {
+    return { checkIfFeatureIsEnabledGlobally: mockCheckIfFeatureIsEnabledGlobally };
+  }),
+}));
+
 import { getToken } from "next-auth/jwt";
 import { getServerSession } from "./getServerSession";
 
@@ -44,6 +51,7 @@ describe("getServerSession", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetPrismaMock();
+    mockCheckIfFeatureIsEnabledGlobally.mockResolvedValue(true);
   });
 
   describe("Token Validation", () => {
@@ -157,6 +165,40 @@ describe("getServerSession", () => {
         expect(whereClause).toHaveProperty("id");
         expect(whereClause).not.toHaveProperty("email");
       }
+    });
+  });
+
+  describe("Email verification", () => {
+    it("returns null for a CAL user whose email is not verified", async () => {
+      setupGetTokenMock(createMockToken({ sub: "41", upId: "usr-41" }));
+      prismaMock.user.findUnique.mockResolvedValue(
+        createMockUser({ id: 41, emailVerified: null, identityProvider: "CAL" })
+      );
+
+      expect(await getServerSession({ req: createMockRequest() })).toBeNull();
+    });
+
+    it("returns a session for an unverified non-CAL user", async () => {
+      setupGetTokenMock(createMockToken({ sub: "42", upId: "usr-42" }));
+      prismaMock.user.findUnique.mockResolvedValue(
+        createMockUser({ id: 42, emailVerified: null, identityProvider: "GOOGLE" })
+      );
+
+      expect(await getServerSession({ req: createMockRequest() })).toMatchObject({ user: { id: 42 } });
+    });
+
+    it("re-checks unverified users instead of serving a cached session", async () => {
+      const token = createMockToken({ sub: "43", upId: "usr-43" });
+      setupGetTokenMock(token);
+      prismaMock.user.findUnique.mockResolvedValue(
+        createMockUser({ id: 43, emailVerified: null, identityProvider: "CAL" })
+      );
+
+      mockCheckIfFeatureIsEnabledGlobally.mockResolvedValue(false);
+      expect(await getServerSession({ req: createMockRequest() })).toMatchObject({ user: { id: 43 } });
+
+      mockCheckIfFeatureIsEnabledGlobally.mockResolvedValue(true);
+      expect(await getServerSession({ req: createMockRequest() })).toBeNull();
     });
   });
 });

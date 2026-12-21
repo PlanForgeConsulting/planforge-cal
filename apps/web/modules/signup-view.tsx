@@ -206,6 +206,7 @@ export default function Signup({
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isMicrosoftLoading, setIsMicrosoftLoading] = useState(false);
   const [accountUnderReview, setAccountUnderReview] = useState(false);
+  const [verificationEmailSentTo, setVerificationEmailSentTo] = useState<string | null>(null);
   const [displayEmailForm, setDisplayEmailForm] = useState(token);
   const [turnstileKey, setTurnstileKey] = useState(0);
   const searchParams = useCompatSearchParams();
@@ -291,6 +292,12 @@ export default function Signup({
 
       if (process.env.NEXT_PUBLIC_GTM_ID) {
         pushGTMEvent("create_account", { email: data.email, user: data.username, lang: data.language });
+      }
+
+      // Invite-token signups are created verified; everyone else cannot log in until the email link is redeemed.
+      if (emailVerificationEnabled && !token) {
+        setVerificationEmailSentTo(data.email);
+        return;
       }
 
       const gettingStartedPath = onboardingV3Enabled ? "onboarding/getting-started" : "getting-started";
@@ -400,6 +407,18 @@ export default function Signup({
                 <h1 className="font-cal text-[28px] leading-none">{t("account_under_review_title")}</h1>
                 <p className="font-medium text-base text-subtle leading-5">
                   {t("account_under_review_description")}
+                </p>
+                <Button href="/auth/login" className="mt-4">
+                  {t("go_back_login")}
+                </Button>
+              </div>
+            ) : verificationEmailSentTo ? (
+              <div
+                className="flex flex-col items-center gap-4 py-10 text-center"
+                data-testid="signup-verify-email">
+                <h1 className="font-cal text-[28px] leading-none">{t("check_your_email")}</h1>
+                <p className="font-medium text-base text-subtle leading-5">
+                  {t("verify_email_before_login", { email: verificationEmailSentTo })}
                 </p>
                 <Button href="/auth/login" className="mt-4">
                   {t("go_back_login")}
