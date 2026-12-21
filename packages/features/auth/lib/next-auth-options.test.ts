@@ -17,6 +17,18 @@ vi.mock("@calcom/prisma", () => ({
 }));
 
 const mockFindByEmailAndIncludeProfilesAndPassword = vi.fn();
+const mockCheckIfFeatureIsEnabledGlobally = vi.fn();
+const mockSendEmailVerification = vi.fn();
+
+vi.mock("@calcom/features/flags/features.repository", () => ({
+  FeaturesRepository: vi.fn().mockImplementation(function () {
+    return { checkIfFeatureIsEnabledGlobally: mockCheckIfFeatureIsEnabledGlobally };
+  }),
+}));
+
+vi.mock("./verifyEmail", () => ({
+  sendEmailVerification: mockSendEmailVerification,
+}));
 
 vi.mock("@calcom/features/users/repositories/UserRepository", () => {
   return {
@@ -203,6 +215,8 @@ describe("CredentialsProvider authorize", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mockFindByEmailAndIncludeProfilesAndPassword.mockReset();
+    mockCheckIfFeatureIsEnabledGlobally.mockResolvedValue(true);
+    mockSendEmailVerification.mockResolvedValue({ ok: true, skipped: false });
 
     const verifyPasswordModule = await import("./verifyPassword");
     verifyPassword = verifyPasswordModule.verifyPassword;
@@ -219,6 +233,7 @@ describe("CredentialsProvider authorize", () => {
     username: "testuser",
     role: UserPermissionRole.USER,
     locked: false,
+    emailVerified: new Date(),
     identityProvider: IdentityProvider.CAL,
     twoFactorEnabled: false,
     twoFactorSecret: null,
@@ -329,6 +344,53 @@ describe("CredentialsProvider authorize", () => {
           totpCode: "123456",
         } as any)
       ).rejects.toThrow(ErrorCode.IncorrectEmailPassword);
+    });
+  });
+
+  describe("Email verification", () => {
+    const credentials = { email: "test@example.com", password: "password123", totpCode: "", backupCode: "" };
+
+    it("rejects an unverified CAL user with a correct password and resends the verification email", async () => {
+      vi.mocked(verifyPassword).mockResolvedValue(true);
+      mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(createMockUser({ emailVerified: null }));
+
+      await expect(authorizeCredentials(credentials)).rejects.toThrow(ErrorCode.EmailNotVerified);
+      expect(mockSendEmailVerification).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "test@example.com" })
+      );
+    });
+
+    it("still rejects the unverified user when resending the verification email fails", async () => {
+      vi.mocked(verifyPassword).mockResolvedValue(true);
+      mockSendEmailVerification.mockRejectedValue(new Error("rate limited"));
+      mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(createMockUser({ emailVerified: null }));
+
+      await expect(authorizeCredentials(credentials)).rejects.toThrow(ErrorCode.EmailNotVerified);
+    });
+
+    it("does not reveal verification status or send email when the password is wrong", async () => {
+      vi.mocked(verifyPassword).mockResolvedValue(false);
+      mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(createMockUser({ emailVerified: null }));
+
+      await expect(authorizeCredentials(credentials)).rejects.toThrow(ErrorCode.IncorrectEmailPassword);
+      expect(mockSendEmailVerification).not.toHaveBeenCalled();
+    });
+
+    it("allows an unverified CAL user when the email-verification feature is disabled", async () => {
+      vi.mocked(verifyPassword).mockResolvedValue(true);
+      mockCheckIfFeatureIsEnabledGlobally.mockResolvedValue(false);
+      mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(createMockUser({ emailVerified: null }));
+
+      await expect(authorizeCredentials(credentials)).resolves.toMatchObject({ id: 1 });
+    });
+
+    it("allows an unverified user whose identity provider is not CAL", async () => {
+      vi.mocked(verifyPassword).mockResolvedValue(true);
+      mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(
+        createMockUser({ emailVerified: null, identityProvider: IdentityProvider.GOOGLE })
+      );
+
+      await expect(authorizeCredentials(credentials)).resolves.toMatchObject({ id: 1 });
     });
   });
 

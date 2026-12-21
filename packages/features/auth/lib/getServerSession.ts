@@ -7,6 +7,7 @@ import { LRUCache } from "lru-cache";
 import type { GetServerSidePropsContext, NextApiRequest } from "next";
 import type { AuthOptions, Session } from "next-auth";
 import { getToken } from "next-auth/jwt";
+import { isEmailVerificationPending } from "./isEmailVerificationPending";
 
 class LicenseKeySingleton {
   static async getInstance(..._args: unknown[]) { return new LicenseKeySingleton(); }
@@ -56,7 +57,8 @@ export async function getServerSession(options: {
 
   const cachedSession = CACHE.get(JSON.stringify(token));
 
-  if (cachedSession) {
+  // Unverified users skip the cache so the email verification gate below is re-evaluated on every request.
+  if (cachedSession?.user.emailVerified) {
     log.debug("Returning cached session", safeStringify(cachedSession));
     return cachedSession;
   }
@@ -74,6 +76,11 @@ export async function getServerSession(options: {
 
   if (!userFromDb) {
     log.warn("No user found for valid token", { userId });
+    return null;
+  }
+
+  if (await isEmailVerificationPending(userFromDb)) {
+    log.warn("Rejecting session for user with unverified email", { userId });
     return null;
   }
 

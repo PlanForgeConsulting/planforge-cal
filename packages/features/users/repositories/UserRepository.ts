@@ -342,6 +342,7 @@ export class UserRepository {
         name: true,
         email: true,
         metadata: true,
+        emailVerified: true,
         identityProvider: true,
         password: true,
         twoFactorEnabled: true,
