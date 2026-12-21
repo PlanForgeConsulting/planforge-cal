@@ -17,9 +17,9 @@ vi.mock("next/headers", () => ({
   cookies: vi.fn().mockResolvedValue({ getAll: () => [] }),
 }));
 
-vi.mock("next/server", () => ({
-  NextResponse: {
-    redirect: vi.fn((url: string | URL, init?: { status?: number }) => {
+vi.mock("next/server", () => {
+  class NextResponse extends Response {
+    static redirect = vi.fn((url: string | URL, init?: { status?: number }) => {
       const location = typeof url === "string" ? url : url.toString();
       return {
         status: init?.status ?? 302,
@@ -27,25 +27,42 @@ vi.mock("next/server", () => ({
           get: (name: string) => (name.toLowerCase() === "location" ? location : null),
         },
       } as unknown as Response;
-    }),
-  },
-}));
+    });
+  }
+  return { NextResponse };
+});
 
 vi.mock("@calcom/prisma", () => ({
   default: {
     booking: {
-      findUnique: vi.fn().mockImplementation(({ where }: { where: { oneTimePassword: string } }) => {
-        const booking = Object.values(DB.bookings).find(
-          (booking) => booking.oneTimePassword === where.oneTimePassword
-        );
-        return Promise.resolve(booking ?? null);
-      }),
-      update: vi
+      findFirst: vi
         .fn()
-        .mockImplementation(({ where }: { where: { id: number }; data: { oneTimePassword: null } }) => {
-          const booking = DB.bookings[where.id];
-          return Promise.resolve(booking ?? null);
-        }),
+        .mockImplementation(
+          ({ where }: { where: { oneTimePassword: string; uid: string; status: string } }) => {
+            const booking = Object.values(DB.bookings).find(
+              (booking) =>
+                booking.oneTimePassword === where.oneTimePassword &&
+                booking.uid === where.uid &&
+                booking.status === where.status
+            );
+            return Promise.resolve(booking ?? null);
+          }
+        ),
+      updateMany: vi
+        .fn()
+        .mockImplementation(
+          ({ where }: { where: { id: number; oneTimePassword: string; status: string } }) => {
+            const booking = Object.values(DB.bookings).find(
+              (booking) =>
+                booking.id === where.id &&
+                booking.oneTimePassword === where.oneTimePassword &&
+                booking.status === where.status
+            );
+            if (!booking) return Promise.resolve({ count: 0 });
+            booking.oneTimePassword = null;
+            return Promise.resolve({ count: 1 });
+          }
+        ),
     },
     user: {
       findUniqueOrThrow: vi.fn().mockImplementation(({ where }: { where: { id: number } }) => {
@@ -58,6 +75,10 @@ vi.mock("@calcom/prisma", () => ({
 
 vi.mock("@calcom/trpc/server/routers/viewer/bookings/confirm.handler", () => ({
   confirmHandler: vi.fn(),
+}));
+
+vi.mock("@calcom/i18n/server", () => ({
+  getTranslation: vi.fn().mockResolvedValue((key: string) => key),
 }));
 
 vi.mock("@calcom/lib/tracing/factory", () => ({
@@ -102,8 +123,10 @@ const DB = {
     {
       id: number;
       uid: string;
-      oneTimePassword: string;
+      oneTimePassword: string | null;
       recurringEventId?: string | null;
+      userId: number;
+      status: string;
     }
   >,
   users: {} as Record<
@@ -123,12 +146,16 @@ function createMockBooking(overrides: {
   uid: string;
   oneTimePassword: string;
   recurringEventId?: string | null;
+  userId?: number;
+  status?: string;
 }) {
   DB.bookings[overrides.uid] = {
     id: overrides.id,
     uid: overrides.uid,
     oneTimePassword: overrides.oneTimePassword,
     recurringEventId: overrides.recurringEventId ?? null,
+    userId: overrides.userId ?? 42,
+    status: overrides.status ?? "PENDING",
   };
 }
 
@@ -163,6 +190,8 @@ const createMockRequest = (
     url,
     nextUrl: {
       searchParams: urlObj.searchParams,
+      pathname: urlObj.pathname,
+      search: urlObj.search,
     },
     headers,
     json:
@@ -185,7 +214,7 @@ describe("verify-booking-token route", () => {
   });
 
   describe("GET handler", () => {
-    it("should redirect rejection via GET with error requiring POST method", async () => {
+    it("should render a POST form for rejection via GET without changing the booking", async () => {
       createMockBooking({
         id: 1,
         uid: "abc123",
@@ -205,16 +234,32 @@ describe("verify-booking-token route", () => {
         "https://app.example.com/api/verify-booking-token?action=reject&token=test-token&bookingUid=abc123&userId=42";
       const req = createMockRequest(baseUrl, "GET");
       const res = await GET(req, { params: Promise.resolve({}) });
-      const location = res.headers.get("location");
 
-      expect(location).toBeTruthy();
-      const redirectUrl = new URL(location!);
-
-      expect(redirectUrl.origin).toBe(EXPECTED_REDIRECT_ORIGIN);
-      expect(redirectUrl.pathname).toBe("/booking/abc123");
-      // GET handler does not process rejections — requires POST
-      expect(redirectUrl.searchParams.get("error")).toBe("Rejection requires POST method");
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain('method="POST"');
+      expect(html).toContain('name="reason"');
       expect(mockConfirmHandler).not.toHaveBeenCalled();
+      expect(DB.bookings.abc123.oneTimePassword).toBe("test-token");
+    });
+
+    it("should render a POST form for acceptance via GET without changing the booking", async () => {
+      createMockBooking({ id: 1, uid: "abc123", oneTimePassword: "test-token" });
+
+      const req = createMockRequest(
+        "https://app.example.com/api/verify-booking-token?action=accept&token=test-token&bookingUid=abc123&userId=42",
+        "GET"
+      );
+      const res = await GET(req, { params: Promise.resolve({}) });
+
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain('method="POST"');
+      expect(html).toContain(
+        `action="${EXPECTED_REDIRECT_ORIGIN}/api/verify-booking-token?action=accept&amp;token=test-token&amp;bookingUid=abc123&amp;userId=42"`
+      );
+      expect(mockConfirmHandler).not.toHaveBeenCalled();
+      expect(DB.bookings.abc123.oneTimePassword).toBe("test-token");
     });
 
     it("should redirect with error when query params are invalid (missing action)", async () => {
@@ -251,7 +296,7 @@ describe("verify-booking-token route", () => {
 
     it("should use WEBAPP_URL for redirects (fixes localhost when behind proxy)", async () => {
       const baseUrl =
-        "https://custom-domain.example.org/api/verify-booking-token?action=reject&token=t&bookingUid=booking-uid&userId=1";
+        "https://custom-domain.example.org/api/verify-booking-token?token=t&bookingUid=booking-uid&userId=1";
       const req = createMockRequest(baseUrl, "GET");
 
       const res = await GET(req, { params: Promise.resolve({}) });
@@ -326,9 +371,9 @@ describe("verify-booking-token route", () => {
       for (const origin of testOrigins) {
         vi.clearAllMocks();
         const baseUrl = `${origin}/api/verify-booking-token?action=reject&token=t&bookingUid=test-uid&userId=1`;
-        const req = createMockRequest(baseUrl, "GET");
+        const req = createMockRequest(baseUrl, "POST");
 
-        const res = await GET(req, { params: Promise.resolve({}) });
+        const res = await POST(req, { params: Promise.resolve({}) });
         const location = res.headers.get("location");
 
         expect(location).toBeTruthy();
@@ -359,9 +404,9 @@ describe("verify-booking-token route", () => {
 
       const req = createMockRequest(
         "https://app.example.com/api/verify-booking-token?action=accept&token=valid-token&bookingUid=booking-uid&userId=42",
-        "GET"
+        "POST"
       );
-      await GET(req, { params: Promise.resolve({}) });
+      await POST(req, { params: Promise.resolve({}) });
 
       expect(mockConfirmHandler).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -386,9 +431,9 @@ describe("verify-booking-token route", () => {
 
       const req = createMockRequest(
         "https://app.example.com/api/verify-booking-token?action=accept&token=invalid-token&bookingUid=booking-uid&userId=42",
-        "GET"
+        "POST"
       );
-      const res = await GET(req, { params: Promise.resolve({}) });
+      const res = await POST(req, { params: Promise.resolve({}) });
 
       expectErrorRedirect(res, "/booking/booking-uid", "Error confirming booking");
       expect(mockConfirmHandler).not.toHaveBeenCalled();
@@ -403,10 +448,10 @@ describe("verify-booking-token route", () => {
 
       const req = createMockRequest(
         "https://app.example.com/api/verify-booking-token?action=accept&token=valid-token&bookingUid=booking-uid&userId=999",
-        "GET"
+        "POST"
       );
 
-      const res = await GET(req, { params: Promise.resolve({}) });
+      const res = await POST(req, { params: Promise.resolve({}) });
 
       expectErrorRedirect(res, "/booking/booking-uid", "Error confirming booking");
       expect(mockConfirmHandler).not.toHaveBeenCalled();
@@ -447,6 +492,41 @@ describe("verify-booking-token route", () => {
           }),
         })
       );
+    });
+
+    it("should only accept a token once", async () => {
+      createMockBooking({ id: 1, uid: "booking-uid", oneTimePassword: "valid-token" });
+      createMockUser({
+        id: 42,
+        uuid: "user-uuid",
+        email: "test@example.com",
+        username: "testuser",
+        role: "USER",
+        destinationCalendar: null,
+      });
+      const url =
+        "https://app.example.com/api/verify-booking-token?action=accept&token=valid-token&bookingUid=booking-uid&userId=42";
+
+      await POST(createMockRequest(url, "POST"), { params: Promise.resolve({}) });
+      const res = await POST(createMockRequest(url, "POST"), { params: Promise.resolve({}) });
+
+      expect(mockConfirmHandler).toHaveBeenCalledTimes(1);
+      expectErrorRedirect(res, "/booking/booking-uid", "Error confirming booking");
+    });
+
+    it("should refuse a token for a booking that is no longer pending", async () => {
+      createMockBooking({ id: 1, uid: "booking-uid", oneTimePassword: "valid-token", status: "REJECTED" });
+
+      const res = await POST(
+        createMockRequest(
+          "https://app.example.com/api/verify-booking-token?action=accept&token=valid-token&bookingUid=booking-uid&userId=42",
+          "POST"
+        ),
+        { params: Promise.resolve({}) }
+      );
+
+      expectErrorRedirect(res, "/booking/booking-uid", "Error confirming booking");
+      expect(mockConfirmHandler).not.toHaveBeenCalled();
     });
   });
 });

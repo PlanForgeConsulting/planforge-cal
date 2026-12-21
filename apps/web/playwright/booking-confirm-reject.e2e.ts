@@ -1,9 +1,7 @@
-import { expect } from "@playwright/test";
-import { v4 as uuidv4 } from "uuid";
-
 import { prisma } from "@calcom/prisma";
 import { BookingStatus } from "@calcom/prisma/enums";
-
+import { expect } from "@playwright/test";
+import { v4 as uuidv4 } from "uuid";
 import { test } from "./lib/fixtures";
 
 /**
@@ -39,7 +37,10 @@ test.describe("Booking Confirmation and Rejection via API", () => {
     await users.deleteAll();
   });
 
-  test("should successfully confirm a booking via GET /api/verify-booking-token", async ({ page, users }) => {
+  test("should successfully confirm a booking via POST /api/verify-booking-token", async ({
+    page,
+    users,
+  }) => {
     const organizer = await users.create({
       name: "Test Organizer",
       overrideDefaultEventTypes: true,
@@ -92,9 +93,15 @@ test.describe("Booking Confirmation and Rejection via API", () => {
 
     const url = `/api/verify-booking-token?action=accept&token=${oneTimePassword}&bookingUid=${booking.uid}&userId=${organizer.id}`;
 
+    const pageResponse = await retryOnNetworkError(() => page.request.get(url), 3, 500);
+    expect(pageResponse.status()).toBe(200);
+    expect((await prisma.booking.findUnique({ where: { id: booking.id } }))?.status).toBe(
+      BookingStatus.PENDING
+    );
+
     const response = await retryOnNetworkError(
       () =>
-        page.request.get(url, {
+        page.request.post(url, {
           maxRedirects: 0,
         }),
       3,

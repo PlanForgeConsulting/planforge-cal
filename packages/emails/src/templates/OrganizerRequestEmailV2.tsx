@@ -1,14 +1,22 @@
 import { WEBAPP_URL } from "@calcom/lib/constants";
-
-import { CallToAction, Separator, CallToActionTable, BookingConfirmationForm } from "../components";
+import { BookingConfirmationForm, CallToAction, CallToActionTable, Separator } from "../components";
 import { OrganizerScheduledEmail } from "./OrganizerScheduledEmail";
 
 export const OrganizerRequestEmailV2 = (props: React.ComponentProps<typeof OrganizerScheduledEmail>) => {
   const { uid } = props.calEvent;
   const userId = props.calEvent.organizer.id;
   const token = props.calEvent.oneTimePassword;
-  //TODO: We should switch to using org domain if available
-  const actionHref = `${WEBAPP_URL}/api/verify-booking-token/?token=${token}&userId=${userId}&bookingUid=${uid}`;
+  const t = props.calEvent.organizer.language.translate;
+  const actionUrl = (action: "accept" | "reject") => {
+    //TODO: We should switch to using org domain if available
+    const url = new URL("/api/verify-booking-token/", WEBAPP_URL);
+    url.searchParams.set("token", token ?? "");
+    url.searchParams.set("userId", String(userId));
+    url.searchParams.set("bookingUid", uid ?? "");
+    url.searchParams.set("action", action);
+    return url.toString();
+  };
+
   return (
     <OrganizerScheduledEmail
       title={
@@ -16,26 +24,26 @@ export const OrganizerRequestEmailV2 = (props: React.ComponentProps<typeof Organ
           ? "event_awaiting_approval_recurring"
           : "event_awaiting_approval"
       }
-      subtitle={<>{props.calEvent.organizer.language.translate("someone_requested_an_event")}</>}
+      subtitle={<>{t("someone_requested_an_event")}</>}
       headerType="calendarCircle"
       subject="event_awaiting_approval_subject"
       callToAction={
-        <BookingConfirmationForm action={`${actionHref}&action=reject`}>
+        token ? (
+          <BookingConfirmationForm action={actionUrl("reject")}>
+            <CallToActionTable>
+              <CallToAction label={t("confirm")} href={actionUrl("accept")} startIconName="confirmIcon" />
+              <Separator />
+              <CallToAction label={t("reject")} startIconName="rejectIcon" secondary />
+            </CallToActionTable>
+          </BookingConfirmationForm>
+        ) : (
           <CallToActionTable>
             <CallToAction
-              label={props.calEvent.organizer.language.translate("confirm")}
-              href={`${actionHref}&action=accept`}
-              startIconName="confirmIcon"
-            />
-            <Separator />
-            <CallToAction
-              label={props.calEvent.organizer.language.translate("reject")}
-              // href={`${actionHref}&action=reject`}
-              startIconName="rejectIcon"
-              secondary
+              label={t("confirm_or_reject_request")}
+              href={new URL("/bookings/unconfirmed", WEBAPP_URL).toString()}
             />
           </CallToActionTable>
-        </BookingConfirmationForm>
+        )
       }
       {...props}
     />

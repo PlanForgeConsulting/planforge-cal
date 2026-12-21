@@ -7,11 +7,13 @@ import { scheduleTrigger } from "@calcom/features/webhooks/lib/scheduleTrigger";
 import sendPayload from "@calcom/features/webhooks/lib/sendOrSchedulePayload";
 import type { EventPayloadType, EventTypeInfo } from "@calcom/features/webhooks/lib/sendPayload";
 import { getVideoCallUrlFromCalEvent } from "@calcom/lib/CalEventParser";
+import { ErrorCode } from "@calcom/lib/errorCodes";
+import { ErrorWithCode } from "@calcom/lib/errors";
 import { safeStringify } from "@calcom/lib/safeStringify";
 import type { TraceContext } from "@calcom/lib/tracing";
 import { distributedTracing } from "@calcom/lib/tracing/factory";
 import type { PrismaClient } from "@calcom/prisma";
-import type { Prisma } from "@calcom/prisma/client";
+import { Prisma } from "@calcom/prisma/client";
 import type { SchedulingType } from "@calcom/prisma/enums";
 import { BookingStatus, WebhookTriggerEvents } from "@calcom/prisma/enums";
 import type { PlatformClientParams } from "@calcom/prisma/zod-utils";
@@ -19,6 +21,24 @@ import { EventTypeMetaDataSchema } from "@calcom/prisma/zod-utils";
 import type { AdditionalInformation, CalendarEvent } from "@calcom/types/Calendar";
 import { getCalEventResponses } from "./getCalEventResponses";
 import { scheduleNoShowTriggers } from "./handleNewBooking/scheduleNoShowTriggers";
+
+async function claimBookingForConfirmation(
+  prisma: PrismaClient,
+  bookingId: number,
+  requiredStatus: BookingStatus
+): Promise<boolean> {
+  try {
+    await prisma.booking.update({
+      where: { id: bookingId, status: requiredStatus },
+      data: { status: BookingStatus.ACCEPTED },
+      select: { id: true },
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") return false;
+    throw error;
+  }
+}
 
 export async function handleConfirmation(args: {
   user: EventManagerUser & { username: string | null };
@@ -59,6 +79,12 @@ export async function handleConfirmation(args: {
   emailsEnabled?: boolean;
   platformClientParams?: PlatformClientParams;
   traceContext: TraceContext;
+  /**
+   * The status the caller authorized the confirmation against. When set, the booking is only
+   * accepted if it still has this status, and that is settled before any calendar event is created,
+   * so a concurrent rejection or cancellation cannot be overwritten.
+   */
+  requiredStatus?: BookingStatus;
 }) {
   const {
     user,
@@ -71,7 +97,38 @@ export async function handleConfirmation(args: {
     emailsEnabled = true,
     platformClientParams,
     traceContext,
+    requiredStatus,
   } = args;
+
+  let claimedRecurringBookingIds: number[] | undefined;
+  if (requiredStatus) {
+    if (recurringEventId) {
+      const candidates = await prisma.booking.findMany({
+        where: { recurringEventId, status: requiredStatus },
+        select: { id: true },
+      });
+      claimedRecurringBookingIds = [];
+      for (const candidate of candidates) {
+        if (await claimBookingForConfirmation(prisma, candidate.id, requiredStatus)) {
+          claimedRecurringBookingIds.push(candidate.id);
+        }
+      }
+      if (claimedRecurringBookingIds.length === 0) {
+        throw new ErrorWithCode(
+          ErrorCode.BadRequest,
+          `Unable to confirm recurring booking ${recurringEventId}: no booking is still ${requiredStatus}`
+        );
+      }
+    } else if (!(await claimBookingForConfirmation(prisma, bookingId, requiredStatus))) {
+      throw new ErrorWithCode(
+        ErrorCode.BadRequest,
+        `Unable to confirm booking ${bookingId}: it is no longer ${requiredStatus}`
+      );
+    }
+  }
+  // Once claimed, the status is already ACCEPTED; writing it again could undo a later cancellation.
+  const statusUpdate = requiredStatus ? {} : { status: BookingStatus.ACCEPTED };
+
   const eventType = booking.eventType;
   const eventTypeMetadata = EventTypeMetaDataSchema.parse(eventType?.metadata || {});
   const apps = eventTypeAppMetadataOptionalSchema.parse(eventTypeMetadata?.apps);
@@ -165,14 +222,16 @@ export async function handleConfirmation(args: {
     // The booking to confirm is a recurring event and comes from /booking/recurring, proceeding to mark all related
     // bookings as confirmed. Prisma updateMany does not support relations, so doing this in two steps for now.
     const unconfirmedRecurringBookings = await prisma.booking.findMany({
-      where: {
-        recurringEventId,
-        status: BookingStatus.PENDING,
-      },
+      where: claimedRecurringBookingIds
+        ? { id: { in: claimedRecurringBookingIds } }
+        : {
+            recurringEventId,
+            status: BookingStatus.PENDING,
+          },
     });
 
     acceptedBookings = unconfirmedRecurringBookings.map((booking) => ({
-      oldStatus: booking.status,
+      oldStatus: requiredStatus ?? booking.status,
       uid: booking.uid,
     }));
 
@@ -182,7 +241,7 @@ export async function handleConfirmation(args: {
           id: recurringBooking.id,
         },
         data: {
-          status: BookingStatus.ACCEPTED,
+          ...statusUpdate,
           references: {
             create: scheduleResult.referencesToCreate,
           },
@@ -247,7 +306,7 @@ export async function handleConfirmation(args: {
         id: bookingId,
       },
       data: {
-        status: BookingStatus.ACCEPTED,
+        ...statusUpdate,
         references: {
           create: scheduleResult.referencesToCreate,
         },
