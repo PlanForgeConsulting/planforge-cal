@@ -1,6 +1,7 @@
 import { CredentialRepository } from "@calcom/features/credentials/repositories/CredentialRepository";
 import { prisma } from "@calcom/prisma";
 import type { SelectedCalendar } from "@calcom/prisma/client";
+import { MembershipRole } from "@calcom/prisma/enums";
 import { credentialForCalendarServiceSelect } from "@calcom/prisma/selects/credential";
 import type { CredentialForCalendarService, CredentialPayload } from "@calcom/types/Credential";
 
@@ -170,13 +171,43 @@ export async function getUsersCredentials(user: { id: number; email: string }) {
   return getUsersCredentialsIncludeServiceAccountKey(user);
 }
 
-export async function getCredentialForSelectedCalendar({
+async function canUserUseCredential(
+  credential: { userId: number | null; teamId: number | null },
+  userId: number
+): Promise<boolean> {
+  if (credential.userId !== null) return credential.userId === userId;
+  if (credential.teamId === null) return false;
+  const adminMembership = await prisma.membership.findFirst({
+    where: {
+      userId,
+      teamId: credential.teamId,
+      accepted: true,
+      role: { in: [MembershipRole.ADMIN, MembershipRole.OWNER] },
+    },
+    select: { id: true },
+  });
+  return adminMembership !== null;
+}
+
+/**
+ * Returns the credential only when it belongs to the user, or to a team the user administers.
+ */
+export async function findCredentialUsableByUser({
   credentialId,
-}: Partial<SelectedCalendar>) {
-  if (credentialId) {
-    const credentialRepository = new CredentialRepository(prisma);
-    const credential = await credentialRepository.findByIdWithDelegationCredential(credentialId);
-    return credential ?? undefined;
-  }
-  return undefined;
+  userId,
+}: {
+  credentialId: number;
+  userId: number;
+}) {
+  const credentialRepository = new CredentialRepository(prisma);
+  const credential = await credentialRepository.findByIdWithDelegationCredential(credentialId);
+  if (!credential) return null;
+  if (!(await canUserUseCredential(credential, userId))) return null;
+  return credential;
+}
+
+export async function getCredentialForSelectedCalendar({ credentialId, userId }: Partial<SelectedCalendar>) {
+  if (!credentialId || !userId) return undefined;
+  const credential = await findCredentialUsableByUser({ credentialId, userId });
+  return credential ?? undefined;
 }
