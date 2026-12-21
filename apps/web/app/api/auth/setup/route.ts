@@ -26,6 +26,7 @@ const querySchema = z.object({
 });
 
 async function handler(req: NextRequest) {
+  // Fast-fail only, so post-install requests skip password hashing; the authoritative check runs under the lock below.
   const userCount = await prisma.user.count();
   if (userCount !== 0) {
     throw new HttpError({ statusCode: 400, message: "No setup needed." });
@@ -42,18 +43,29 @@ async function handler(req: NextRequest) {
 
   const hashedPassword = await hashPassword(parsedQuery.data.password);
 
-  await prisma.user.create({
-    data: {
-      username,
-      email: userEmail,
-      password: { create: { hash: hashedPassword } },
-      role: "ADMIN",
-      name: parsedQuery.data.full_name,
-      emailVerified: new Date(),
-      locale: "en", // TODO: We should revisit this
-      identityProvider: IdentityProvider.CAL,
-      creationSource: CreationSource.WEBAPP,
-    },
+  await prisma.$transaction(async (tx) => {
+    // SHARE ROW EXCLUSIVE conflicts with itself and with inserts, so concurrent setup requests
+    // (or signups) cannot add a user between the empty-table check below and the admin insert.
+    await tx.$executeRaw`LOCK TABLE "users" IN SHARE ROW EXCLUSIVE MODE`;
+
+    const lockedUserCount = await tx.user.count();
+    if (lockedUserCount !== 0) {
+      throw new HttpError({ statusCode: 400, message: "No setup needed." });
+    }
+
+    await tx.user.create({
+      data: {
+        username,
+        email: userEmail,
+        password: { create: { hash: hashedPassword } },
+        role: "ADMIN",
+        name: parsedQuery.data.full_name,
+        emailVerified: new Date(),
+        locale: "en", // TODO: We should revisit this
+        identityProvider: IdentityProvider.CAL,
+        creationSource: CreationSource.WEBAPP,
+      },
+    });
   });
 
   return NextResponse.json({ message: "First admin user created successfully." });
