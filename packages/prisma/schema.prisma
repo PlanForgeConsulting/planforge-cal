@@ -407,6 +407,8 @@ model User {
   email               String
   emailVerified       DateTime?
   password            UserPassword?
+  /// Session tokens issued at or before this time are rejected.
+  passwordChangedAt   DateTime?
   bio                 String?
   avatarUrl           String?
   timeZone            String               @default("Europe/London")

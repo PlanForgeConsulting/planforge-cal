@@ -7,6 +7,7 @@ import { LRUCache } from "lru-cache";
 import type { GetServerSidePropsContext, NextApiRequest } from "next";
 import type { AuthOptions, Session } from "next-auth";
 import { getToken } from "next-auth/jwt";
+import { isSessionTokenRevoked } from "./isSessionTokenRevoked";
 
 class LicenseKeySingleton {
   static async getInstance(..._args: unknown[]) { return new LicenseKeySingleton(); }
@@ -51,6 +52,11 @@ export async function getServerSession(options: {
 
   if (!token || !token.email || !token.sub) {
     log.debug("Couldn't get token");
+    return null;
+  }
+
+  if (await isSessionTokenRevoked(token)) {
+    log.debug("Session token was issued before the last password change");
     return null;
   }
 

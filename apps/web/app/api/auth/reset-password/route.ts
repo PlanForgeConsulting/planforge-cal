@@ -75,6 +75,7 @@ async function handler(req: NextRequest) {
             update: { hash: hashedPassword },
           },
         },
+        passwordChangedAt: new Date(),
         emailVerified: new Date(),
         identityProvider: IdentityProvider.CAL,
         identityProviderId: null,

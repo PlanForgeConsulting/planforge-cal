@@ -52,6 +52,7 @@ import type { Provider } from "next-auth/providers/index";
 import { getOrgUsernameFromEmail } from "../signup/utils/getOrgUsernameFromEmail";
 import { dub } from "./dub";
 import { ErrorCode } from "./ErrorCode";
+import { isSessionTokenRevoked } from "./isSessionTokenRevoked";
 import CalComAdapter from "./next-auth-custom-adapter";
 import { verifyPassword } from "./verifyPassword";
 
@@ -428,6 +429,12 @@ export const getOptions = ({
       account,
     }) {
       log.debug("callbacks:jwt", safeStringify({ token, user, account, trigger, session }));
+      if (!user && (await isSessionTokenRevoked(token))) {
+        log.info("callbacks:jwt - rejecting session token issued before the last password change", {
+          sub: token.sub,
+        });
+        throw new Error("Session token was issued before the last password change");
+      }
       // The data available in 'session' depends on what data was supplied in update method call of session
       if (trigger === "update") {
         return {
