@@ -13,7 +13,12 @@ import logger from "@calcom/lib/logger";
 import { validateBookerLayouts } from "@calcom/lib/validateBookerLayouts";
 import type { PrismaClient } from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
-import { EventTypeAutoTranslatedField, RRTimestampBasis, SchedulingType } from "@calcom/prisma/enums";
+import {
+  EventTypeAutoTranslatedField,
+  MembershipRole,
+  RRTimestampBasis,
+  SchedulingType,
+} from "@calcom/prisma/enums";
 import { eventTypeLocations } from "@calcom/prisma/zod-utils";
 import { TRPCError } from "@trpc/server";
 import type { GetServerSidePropsContext, NextApiResponse } from "next";
@@ -55,6 +60,56 @@ type UpdateOptions = {
   input: TUpdateInputSchema;
 };
 
+const TEAM_ADMIN_ROLES: MembershipRole[] = [MembershipRole.ADMIN, MembershipRole.OWNER];
+
+async function assertHostLinksBelongToHosts({
+  prisma,
+  hosts,
+  teamId,
+}: {
+  prisma: PrismaClient;
+  hosts: NonNullable<TUpdateInputSchema["hosts"]>;
+  teamId: number;
+}) {
+  const hostScheduleIds = hosts.flatMap((host) => (host.scheduleId ? [host.scheduleId] : []));
+  const hostCredentialIds = hosts.flatMap((host) =>
+    host.location?.credentialId ? [host.location.credentialId] : []
+  );
+
+  const [schedules, credentials] = await Promise.all([
+    hostScheduleIds.length
+      ? prisma.schedule.findMany({
+          where: { id: { in: hostScheduleIds } },
+          select: { id: true, userId: true },
+        })
+      : [],
+    hostCredentialIds.length
+      ? prisma.credential.findMany({
+          where: { id: { in: hostCredentialIds } },
+          select: { id: true, userId: true, teamId: true },
+        })
+      : [],
+  ]);
+  const scheduleOwnerById = new Map(schedules.map((schedule) => [schedule.id, schedule.userId]));
+  const credentialById = new Map(credentials.map((credential) => [credential.id, credential]));
+
+  for (const host of hosts) {
+    if (host.scheduleId && scheduleOwnerById.get(host.scheduleId) !== host.userId) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "A host schedule must belong to that host" });
+    }
+    const credentialId = host.location?.credentialId;
+    if (credentialId) {
+      const credential = credentialById.get(credentialId);
+      if (!credential || (credential.userId !== host.userId && credential.teamId !== teamId)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "A host location credential must belong to that host or the event's team",
+        });
+      }
+    }
+  }
+}
+
 export type UpdateEventTypeReturn = Awaited<ReturnType<typeof updateHandler>>;
 
 export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
@@ -92,6 +147,12 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     calVideoSettings,
     hostGroups,
     enablePerHostLocations,
+    // Foreign keys are only written through the authorized relation updates below
+    teamId: inputTeamId,
+    profileId,
+    parentId: _parentId,
+    scheduleId,
+    instantMeetingScheduleId,
     ...rest
   } = input;
 
@@ -176,9 +237,67 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     },
   });
 
-  if (input.teamId && eventType.team?.id && input.teamId !== eventType.team.id) {
+  if (inputTeamId && eventType.team?.id && inputTeamId !== eventType.team.id) {
     throw new TRPCError({ code: "UNAUTHORIZED" });
   }
+
+  const membershipRepo = new MembershipRepository(ctx.prisma);
+
+  const isAdminOf = async (targetTeamId: number) => {
+    const membership = await membershipRepo.findUniqueByUserIdAndTeamId({
+      userId: ctx.user.id,
+      teamId: targetTeamId,
+    });
+    return !!membership?.accepted && TEAM_ADMIN_ROLES.includes(membership.role);
+  };
+
+  const canAdministerTeam = async (team: { id: number; parentId: number | null }) =>
+    (await isAdminOf(team.id)) || (!!team.parentId && (await isAdminOf(team.parentId)));
+
+  // Every team-scoped check below uses this team, never a team id taken from the request body.
+  let authorizedTeam: { id: number; parentId: number | null } | null = null;
+  if (eventType.team) {
+    if (!(await canAdministerTeam(eventType.team))) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "You are not an admin of this event's team" });
+    }
+    authorizedTeam = { id: eventType.team.id, parentId: eventType.team.parentId };
+  }
+
+  let teamUpdate: Prisma.EventTypeUpdateInput["team"];
+  if (inputTeamId && !eventType.team) {
+    const targetTeam = await ctx.prisma.team.findUnique({
+      where: { id: inputTeamId },
+      select: { id: true, parentId: true },
+    });
+    if (!targetTeam || !(await canAdministerTeam(targetTeam))) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "You are not an admin of the requested team" });
+    }
+    authorizedTeam = targetTeam;
+    teamUpdate = { connect: { id: targetTeam.id } };
+  } else if (inputTeamId === null && eventType.team) {
+    authorizedTeam = null;
+    teamUpdate = { disconnect: true };
+  }
+
+  const scheduleRepo = new ScheduleRepository(ctx.prisma);
+
+  const assertCanUseSchedule = async (targetScheduleId: number) => {
+    const targetSchedule = await scheduleRepo.findScheduleByIdForOwnershipCheck({
+      scheduleId: targetScheduleId,
+    });
+    if (targetSchedule?.userId === ctx.user.id) return;
+    if (
+      targetSchedule &&
+      authorizedTeam &&
+      (await membershipRepo.hasMembership({ teamId: authorizedTeam.id, userId: targetSchedule.userId }))
+    ) {
+      return;
+    }
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "The schedule is not owned by you or your team",
+    });
+  };
 
   const finalSeatsPerTimeSlot =
     seatsPerTimeSlot === undefined ? eventType.seatsPerTimeSlot : seatsPerTimeSlot;
@@ -191,7 +310,7 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     });
   }
 
-  const teamId = input.teamId || eventType.team?.id;
+  const teamId = authorizedTeam?.id;
   const guestsField = bookingFields?.find((field) => field.name === "guests");
 
   ensureUniqueBookingFields(bookingFields);
@@ -234,8 +353,22 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     seatsPerTimeSlot,
     maxLeadThreshold: isLoadBalancingDisabled ? null : rest.maxLeadThreshold,
     ...(enablePerHostLocations !== undefined && { enablePerHostLocations }),
+    ...(teamUpdate && { team: teamUpdate }),
   };
   data.locations = locations ?? undefined;
+
+  if (profileId === null) {
+    data.profile = { disconnect: true };
+  } else if (profileId !== undefined) {
+    const ownProfile = await ctx.prisma.profile.findFirst({
+      where: { id: profileId, userId: ctx.user.id },
+      select: { id: true },
+    });
+    if (!ownProfile) {
+      throw new TRPCError({ code: "UNAUTHORIZED", message: "The profile is not owned by you" });
+    }
+    data.profile = { connect: { id: ownProfile.id } };
+  }
 
   if (periodType) {
     data.periodType = handlePeriodType(periodType);
@@ -339,47 +472,29 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     data.schedule = {
       disconnect: true,
     };
+  } else if (scheduleId) {
+    await assertCanUseSchedule(scheduleId);
+    data.schedule = { connect: { id: scheduleId } };
+  } else if (scheduleId === null) {
+    data.schedule = { disconnect: true };
   }
 
-  if (instantMeetingSchedule) {
+  const requestedInstantMeetingScheduleId = instantMeetingSchedule ?? instantMeetingScheduleId;
+  if (requestedInstantMeetingScheduleId) {
+    await assertCanUseSchedule(requestedInstantMeetingScheduleId);
     data.instantMeetingSchedule = {
       connect: {
-        id: instantMeetingSchedule,
+        id: requestedInstantMeetingScheduleId,
       },
     };
-  } else if (schedule === null) {
+  } else if (schedule === null || instantMeetingScheduleId === null) {
     data.instantMeetingSchedule = {
       disconnect: true,
     };
   }
 
-  const membershipRepo = new MembershipRepository(ctx.prisma);
-
   if (restrictionScheduleId) {
-    // Verify that the user owns the restriction schedule or is a team member
-    const scheduleRepo = new ScheduleRepository(ctx.prisma);
-    const restrictionSchedule = await scheduleRepo.findScheduleByIdForOwnershipCheck({
-      scheduleId: restrictionScheduleId,
-    });
-    // If the user doesn't own the schedule, check if they're a team member
-    if (restrictionSchedule?.userId !== ctx.user.id) {
-      if (!teamId || !restrictionSchedule) {
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "The restriction schedule is not owned by you or your team",
-        });
-      }
-      const hasMembership = await membershipRepo.hasMembership({
-        teamId,
-        userId: restrictionSchedule.userId,
-      });
-      if (!hasMembership) {
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "The restriction schedule is not owned by you or your team",
-        });
-      }
-    }
+    await assertCanUseSchedule(restrictionScheduleId);
 
     data.restrictionSchedule = {
       connect: {
@@ -455,13 +570,23 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
 
   if (teamId && hosts) {
     // check if all hosts can be assigned (memberships that have accepted invite)
-    const teamMemberIds = await membershipRepo.listAcceptedTeamMemberIds({ teamId });
+    // Organization sub-team events may also be hosted by members of the parent organization
+    const assignableTeamIds = [teamId, ...(authorizedTeam?.parentId ? [authorizedTeam.parentId] : [])];
+    const teamMemberIds = (
+      await Promise.all(
+        assignableTeamIds.map((assignableTeamId) =>
+          membershipRepo.listAcceptedTeamMemberIds({ teamId: assignableTeamId })
+        )
+      )
+    ).flat();
     const teamMemberIdSet = new Set(teamMemberIds);
-    if (!hosts.every((host) => teamMemberIdSet.has(host.userId)) && !eventType.team?.parentId) {
+    if (!hosts.every((host) => teamMemberIdSet.has(host.userId))) {
       throw new TRPCError({
         code: "FORBIDDEN",
       });
     }
+
+    await assertHostLinksBelongToHosts({ prisma: ctx.prisma, hosts, teamId });
 
     const oldHostsSet = new Set(eventType.hosts.map((oldHost) => oldHost.userId));
     const newHostsSet = new Set(hosts.map((oldHost) => oldHost.userId));
