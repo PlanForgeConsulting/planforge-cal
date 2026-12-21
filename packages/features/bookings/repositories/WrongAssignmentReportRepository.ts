@@ -113,15 +113,17 @@ export class WrongAssignmentReportRepository {
 
   async updateStatus({
     id,
+    teamId,
     status,
     reviewedById,
   }: {
     id: string;
+    teamId: number;
     status: WrongAssignmentReportStatus;
     reviewedById: number;
   }) {
     return this.prismaClient.wrongAssignmentReport.update({
-      where: { id },
+      where: { id, teamId },
       data: {
         status,
         reviewedById: status === "PENDING" ? null : reviewedById,
