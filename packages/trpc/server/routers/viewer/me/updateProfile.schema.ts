@@ -87,7 +87,14 @@ export const ZUpdateProfileInputSchema: z.ZodType<
   TUpdateProfileInputSchemaInput
 > = z.object({
   username: z.string().optional(),
-  name: z.string().max(FULL_NAME_LENGTH_MAX_LIMIT).optional(),
+  name: z
+    .string()
+    .max(FULL_NAME_LENGTH_MAX_LIMIT)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+    .refine((value) => !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value), {
+      message: "Name cannot contain line breaks or control characters",
+    })
+    .optional(),
   email: z.string().optional(),
   bio: z.string().optional(),
   avatarUrl: z.string().nullable().optional(),

@@ -47,6 +47,26 @@ const toICalDateArray = (date: string): DateArray => {
   ] satisfies DateArray;
 };
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+const PARAM_VALUE_NEEDS_QUOTING = /[;:,]/;
+
+/**
+ * The ics library writes contact names verbatim into the CN parameter, so a line break or
+ * unquoted delimiter in a user-controlled name would start a new property. RFC 5545 forbids
+ * control characters and DQUOTE in parameter values and requires quoting when they contain
+ * ";", ":" or ",".
+ */
+const toIcsCommonName = (name: string | null | undefined): string | undefined => {
+  if (!name) return undefined;
+  const sanitized = name.replace(CONTROL_CHARACTERS, " ").replace(/"/g, "'").trim();
+  if (!sanitized) return undefined;
+  return PARAM_VALUE_NEEDS_QUOTING.test(sanitized) ? `"${sanitized}"` : sanitized;
+};
+
+// ics escapes "\n" and "\r\n" in TEXT values but leaves a lone "\r", which clients treat as a line break.
+const normalizeLineBreaks = (text: string): string => text.replace(/\r\n?/g, "\n");
+
 const generateIcsString = ({
   event,
   status,
@@ -79,10 +99,10 @@ const generateIcsString = ({
     end: toICalDateArray(event.endTime),
     startInputType: "utc",
     productId: "calcom/ics",
-    title: event.title,
-    description: getRichDescription(event, t),
+    title: normalizeLineBreaks(event.title),
+    description: normalizeLineBreaks(getRichDescription(event, t)),
     organizer: {
-      name: event.organizer.name,
+      name: toIcsCommonName(event.organizer.name),
       ...(event.hideOrganizerEmail && !isOrganizerExempt
         ? { email: "no-reply@cal.com" }
         : { email: event.organizer.email }),
@@ -90,7 +110,7 @@ const generateIcsString = ({
     ...{ recurrenceRule },
     attendees: [
       ...event.attendees.map((attendee: Person) => ({
-        name: attendee.name,
+        name: toIcsCommonName(attendee.name),
         email: attendee.email,
         partstat,
         role: icsRole,
@@ -98,7 +118,7 @@ const generateIcsString = ({
       })),
       ...(event.team?.members
         ? event.team?.members.map((member: Person) => ({
-            name: member.name,
+            name: toIcsCommonName(member.name),
             email: member.email,
             partstat,
             role: icsRole,
@@ -106,7 +126,7 @@ const generateIcsString = ({
           }))
         : []),
     ],
-    location: location ?? undefined,
+    location: location ? normalizeLineBreaks(location) : undefined,
     method: "REQUEST",
     status,
     ...(event.hideCalendarEventDetails ? { classification: "PRIVATE" } : {}),
