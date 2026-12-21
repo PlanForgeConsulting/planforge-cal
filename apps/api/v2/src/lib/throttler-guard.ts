@@ -40,6 +40,8 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
 
   private defaultBlockDuration = Number(getEnv("RATE_LIMIT_DEFAULT_BLOCK_DURATION_MS", sixtySecondsMs));
 
+  private trustCfConnectingIp = getEnv("RATE_LIMIT_TRUST_CF_CONNECTING_IP", "false") === "true";
+
   constructor(
     options: ThrottlerModuleOptions,
     @Inject(ThrottlerStorageRedisService) protected readonly storageService: ThrottlerStorageRedisService,
@@ -54,7 +56,6 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
     const { context } = requestProps;
     const throttleOptions = this.reflector.get(Throttle, context.getHandler());
     const request = context.switchToHttp().getRequest<Request>();
-    const IP = request?.headers?.["cf-connecting-ip"] ?? request?.headers?.["CF-Connecting-IP"] ?? request.ip;
     const response = context.switchToHttp().getResponse<Response>();
     const tracker = await this.getTracker(request);
     if (throttleOptions) {
@@ -212,7 +213,7 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
 
   protected async getTracker(request: Request): Promise<string> {
     const authorizationHeader = request.get("Authorization")?.replace("Bearer ", "");
-    const IP = request?.headers?.["cf-connecting-ip"] ?? request?.headers?.["CF-Connecting-IP"] ?? request.ip;
+    const IP = this.getClientIp(request);
 
     if (authorizationHeader) {
       const apiKeyPrefix = getEnv("API_KEY_PREFIX", "cal_");
@@ -233,5 +234,18 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
 
     this.logger.verbose(`no tracker found: ${request.url}`);
     return "unknown";
+  }
+
+  // Any client can set cf-connecting-ip, so it is only a usable rate-limit key when the operator
+  // confirms that a proxy in front of the API (e.g. Cloudflare) always overwrites it.
+  private getClientIp(request: Request): string | undefined {
+    if (this.trustCfConnectingIp) {
+      const cfConnectingIp = request.get("CF-Connecting-IP");
+      if (cfConnectingIp) {
+        return cfConnectingIp;
+      }
+    }
+
+    return request.ip;
   }
 }
