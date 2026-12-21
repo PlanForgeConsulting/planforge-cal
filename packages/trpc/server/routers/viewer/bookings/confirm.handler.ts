@@ -3,7 +3,6 @@ import type { LocationObject } from "@calcom/app-store/locations";
 import { getLocationValueForDB } from "@calcom/app-store/locations";
 import { sendDeclinedEmailsAndSMS } from "@calcom/emails/email-manager";
 import { getAllCredentialsIncludeServiceAccountKey } from "@calcom/features/bookings/lib/getAllCredentialsForUsersOnEvent/getAllCredentials";
-import { WEBAPP_URL } from "@calcom/lib/constants";
 import { getAssignmentReasonCategory } from "@calcom/features/bookings/lib/getAssignmentReasonCategory";
 import { getCalEventResponses } from "@calcom/features/bookings/lib/getCalEventResponses";
 import { handleConfirmation } from "@calcom/features/bookings/lib/handleConfirmation";
@@ -16,11 +15,14 @@ import {
 } from "@calcom/features/eventtypes/di/EventTypeService.container";
 import type { GetSubscriberOptions } from "@calcom/features/webhooks/lib/getWebhooks";
 import type { EventPayloadType, EventTypeInfo } from "@calcom/features/webhooks/lib/sendPayload";
+import { getTranslation } from "@calcom/i18n/server";
+import { WEBAPP_URL } from "@calcom/lib/constants";
+import { ErrorCode } from "@calcom/lib/errorCodes";
+import { ErrorWithCode } from "@calcom/lib/errors";
 import getOrgIdFromMemberOrTeamId from "@calcom/lib/getOrgIdFromMemberOrTeamId";
 import { getTeamIdFromEventType } from "@calcom/lib/getTeamIdFromEventType";
 import { isPrismaObjOrUndefined } from "@calcom/lib/isPrismaObj";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
-import { getTranslation } from "@calcom/i18n/server";
 import logger from "@calcom/lib/logger";
 import { safeStringify } from "@calcom/lib/safeStringify";
 import { getTimeFormatStringFromUserTimeFormat } from "@calcom/lib/timeFormat";
@@ -44,6 +46,21 @@ type ConfirmOptions = {
   };
   input: TConfirmInputSchema;
 };
+
+async function updateBookingIfStillPending(bookingId: number, data: Prisma.BookingUpdateInput) {
+  try {
+    await prisma.booking.update({
+      where: { id: bookingId, status: BookingStatus.PENDING },
+      data,
+      select: { id: true },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Booking is no longer awaiting confirmation" });
+    }
+    throw error;
+  }
+}
 
 /**
  * TODO: Convert it to a service as this fn is the single point of entry across trpc, magic-links, and API v2
@@ -181,17 +198,13 @@ export const confirmHandler = async ({ ctx, input }: ConfirmOptions) => {
   if (booking.status === BookingStatus.ACCEPTED) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Booking already confirmed" });
   }
+  if (booking.status !== BookingStatus.PENDING) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Booking is no longer awaiting confirmation" });
+  }
 
   // If booking requires payment and is not paid, we don't allow confirmation
   if (confirmed && booking.payment.length > 0 && !booking.paid) {
-    await prisma.booking.update({
-      where: {
-        id: bookingId,
-      },
-      data: {
-        status: BookingStatus.ACCEPTED,
-      },
-    });
+    await updateBookingIfStillPending(bookingId, { status: BookingStatus.ACCEPTED });
 
     return { message: "Booking confirmed", status: BookingStatus.ACCEPTED };
   }
@@ -361,17 +374,25 @@ export const confirmHandler = async ({ ctx, input }: ConfirmOptions) => {
     );
     evt.conferenceCredentialId = conferenceCredentialId.conferenceCredentialId;
 
-    await handleConfirmation({
-      user: { ...user, credentials: allCredentials },
-      evt,
-      recurringEventId,
-      prisma,
-      bookingId,
-      booking,
-      emailsEnabled,
-      platformClientParams,
-      traceContext,
-    });
+    try {
+      await handleConfirmation({
+        user: { ...user, credentials: allCredentials },
+        evt,
+        recurringEventId,
+        prisma,
+        bookingId,
+        booking,
+        emailsEnabled,
+        platformClientParams,
+        traceContext,
+        requiredStatus: BookingStatus.PENDING,
+      });
+    } catch (error) {
+      if (error instanceof ErrorWithCode && error.code === ErrorCode.BadRequest) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Booking is no longer awaiting confirmation" });
+      }
+      throw error;
+    }
   } else {
     evt.rejectionReason = rejectionReason;
     let rejectedBookings: {
@@ -398,6 +419,7 @@ export const confirmHandler = async ({ ctx, input }: ConfirmOptions) => {
           uid: {
             in: unconfirmedRecurringBookings.map((booking) => booking.uid),
           },
+          status: BookingStatus.PENDING,
         },
         data: {
           status: BookingStatus.REJECTED,
@@ -419,14 +441,9 @@ export const confirmHandler = async ({ ctx, input }: ConfirmOptions) => {
       }
       // end handle refunds.
 
-      await prisma.booking.update({
-        where: {
-          id: bookingId,
-        },
-        data: {
-          status: BookingStatus.REJECTED,
-          rejectionReason,
-        },
+      await updateBookingIfStillPending(bookingId, {
+        status: BookingStatus.REJECTED,
+        rejectionReason,
       });
 
       rejectedBookings = [
@@ -477,7 +494,6 @@ export const confirmHandler = async ({ ctx, input }: ConfirmOptions) => {
       smsReminderNumber: booking.smsReminderNumber || undefined,
     };
     await handleWebhookTrigger({ subscriberOptions, eventTrigger, webhookData, traceContext });
-
   }
 
   const message = confirmed ? "Booking confirmed" : "Booking rejected";
