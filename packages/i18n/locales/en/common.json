@@ -26,6 +26,8 @@
   "new_email_address": "New email",
   "verify_email_page_body": "We've sent an email to {{email}}. It is important to verify your email address to guarantee the best email and calendar deliverability from {{appName}}.",
   "verify_email_banner_body": "Verify your email address to guarantee the best email and calendar deliverability",
+  "verify_email_before_login": "We've sent an email to {{email}}. Click the link in it to verify your address, then log in.",
+  "login_email_not_verified": "Please verify your email address before logging in. We've sent a verification link to your inbox.",
   "verify_email_email_header": "Verify your email address",
   "verify_email_button": "Verify email",
   "cal_ai_assistant": "Assistant",
