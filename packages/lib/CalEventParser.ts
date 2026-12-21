@@ -466,6 +466,17 @@ type RichDescriptionCalEvent = {
   uid?: string | null;
 };
 
+// Existing character references are kept because the event description reaches here as
+// rich-text-editor HTML with its tags stripped but its entities (e.g. `&amp;`) intact.
+// A character reference can only ever render as text, never as markup.
+export const escapeHtml = (text: string): string =>
+  text
+    .replace(/&(?!#\d+;|#x[0-9a-f]+;|[a-z][a-z0-9]*;)/gi, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 export const getRichDescriptionHTML = (
   calEvent: RichDescriptionCalEvent,
   t_?: TFunction,
@@ -479,10 +490,11 @@ export const getRichDescriptionHTML = (
     const lines = text.split("\n").filter(Boolean);
     return lines
       .map((line, index) => {
+        const escapedLine = escapeHtml(line);
         if (index === 0) {
-          return `<p><strong>${line}</strong></p>`;
+          return `<p><strong>${escapedLine}</strong></p>`;
         }
-        return `<p>${line}</p>`;
+        return `<p>${escapedLine}</p>`;
       })
       .join("");
   };
@@ -495,9 +507,11 @@ export const getRichDescriptionHTML = (
         const lastWord = words.pop();
         if (lastWord && lastWord.includes("http")) {
           const textWithoutLink = words.join(" ").trim();
-          return `<p><strong>${textWithoutLink}</strong> <a href="${lastWord}">Click here</a></p>`;
+          return `<p><strong>${escapeHtml(textWithoutLink)}</strong> <a href="${escapeHtml(
+            lastWord
+          )}">Click here</a></p>`;
         }
-        return `<p>${manageLinkText}</p>`;
+        return `<p>${escapeHtml(manageLinkText)}</p>`;
       })()
     : "";
 
@@ -544,9 +558,9 @@ export const getRichDescriptionHTML = (
     includeAppStatus ? textToHtml(getAppsStatus(t, calEvent.appsStatus)) : "",
     manageLinkHtml,
     calEvent.paymentInfo
-      ? `<p><strong>${t("pay_now")}:</strong> <a href="${calEvent.paymentInfo.link}">${
-          calEvent.paymentInfo.link
-        }</a></p>`
+      ? `<p><strong>${escapeHtml(t("pay_now"))}:</strong> <a href="${escapeHtml(
+          calEvent.paymentInfo.link ?? ""
+        )}">${escapeHtml(calEvent.paymentInfo.link ?? "")}</a></p>`
       : "",
   ]
     .filter(Boolean) // Remove empty strings
