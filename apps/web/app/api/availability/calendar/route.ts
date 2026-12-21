@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { findCredentialUsableByUser } from "@calcom/app-store/delegationCredential";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
 import {
   getCalendarCredentials,
@@ -75,11 +76,19 @@ async function postHandler(req: NextRequest) {
   const { integration, externalId, credentialId, eventTypeId, delegationCredentialId } =
     selectedCalendarSelectSchema.parse(body);
 
+  const credential = await findCredentialUsableByUser({ credentialId, userId: user.id });
+  if (!credential) {
+    throw new HttpError({ statusCode: 404, message: "Credential not found" });
+  }
+  if (delegationCredentialId && delegationCredentialId !== credential.delegationCredentialId) {
+    throw new HttpError({ statusCode: 404, message: "Delegation credential not found" });
+  }
+
   await SelectedCalendarRepository.upsert({
     userId: user.id,
     integration,
     externalId,
-    credentialId,
+    credentialId: credential.id,
     delegationCredentialId,
     eventTypeId: eventTypeId ?? null,
   });
