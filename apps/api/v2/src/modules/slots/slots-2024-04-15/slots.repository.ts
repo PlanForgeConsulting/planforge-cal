@@ -45,6 +45,17 @@ export class SlotsRepository_2024_04_15 {
     });
   }
 
+  async deleteOtherHoldsOfOwner(input: ReserveSlotInput_2024_04_15, uidPrefix: string, keepUid: string) {
+    const { eventTypeId, slotUtcStartDate, slotUtcEndDate } = input;
+    return this.dbWrite.prisma.selectedSlots.deleteMany({
+      where: {
+        eventTypeId,
+        uid: { startsWith: uidPrefix },
+        NOT: { uid: keepUid, slotUtcStartDate, slotUtcEndDate },
+      },
+    });
+  }
+
   async deleteSelectedSlots(uid: string) {
     return this.dbWrite.prisma.selectedSlots.deleteMany({
       where: { uid: { equals: uid } },

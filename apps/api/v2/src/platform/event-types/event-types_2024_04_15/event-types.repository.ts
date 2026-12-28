@@ -31,7 +31,7 @@ export class EventTypesRepository_2024_04_15 {
   async getEventTypeWithSeats(eventTypeId: number) {
     return this.dbRead.prisma.eventType.findUnique({
       where: { id: eventTypeId },
-      select: { users: { select: { id: true } }, seatsPerTimeSlot: true },
+      select: { users: { select: { id: true } }, seatsPerTimeSlot: true, length: true, metadata: true },
     });
   }
 

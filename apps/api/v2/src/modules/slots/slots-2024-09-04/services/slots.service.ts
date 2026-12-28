@@ -24,7 +24,10 @@ import { z } from "zod";
 
 import { SlotFormat } from "@calcom/platform-enums";
 import { SchedulingType } from "@calcom/platform-libraries";
-import { validateRoundRobinSlotAvailability } from "@calcom/platform-libraries/slots";
+import {
+  resolveReservationUid,
+  validateRoundRobinSlotAvailability,
+} from "@calcom/platform-libraries/slots";
 import type {
   GetSlotsInput_2024_09_04,
   GetSlotsInputWithRouting_2024_09_04,
@@ -92,7 +95,7 @@ export class SlotsService_2024_09_04 {
     return this.fetchAndFormatSlots(queryTransformed, query.format);
   }
 
-  async reserveSlot(input: ReserveSlotInput_2024_09_04, authUserId?: number) {
+  async reserveSlot(input: ReserveSlotInput_2024_09_04, authUserId?: number, clientIp?: string) {
     if (input.reservationDuration && !authUserId) {
       throw new UnauthorizedException(
         "reservationDuration can only be used for authenticated requests - use access token, api key or OAuth credentials"
@@ -170,31 +173,26 @@ export class SlotsService_2024_09_04 {
 
     const reservationDuration = input.reservationDuration ?? DEFAULT_RESERVATION_DURATION;
 
-    if (eventType.userId) {
-      const slot = await this.slotsRepository.createSlot(
-        eventType.userId,
-        eventType.id,
-        startDate.toISO(),
-        endDate.toISO(),
-        eventType.seatsPerTimeSlot !== null,
-        reservationDuration
-      );
-      return this.slotsOutputService.getReservationSlotCreated(slot, reservationDuration);
-    }
-
-    const host = eventType.hosts[0];
-    if (!host) {
+    const hostUserId = eventType.userId ?? eventType.hosts[0]?.userId;
+    if (!hostUserId) {
       throw new BadRequestException("Cannot reserve a slot for a team event without any hosts");
     }
 
+    const anonymousOwner = authUserId ? undefined : resolveReservationUid({ ip: clientIp });
+
     const slot = await this.slotsRepository.createSlot(
-      host.userId,
+      hostUserId,
       eventType.id,
       startDate.toISO(),
       endDate.toISO(),
       eventType.seatsPerTimeSlot !== null,
-      reservationDuration
+      reservationDuration,
+      anonymousOwner?.uid
     );
+
+    if (anonymousOwner) {
+      await this.slotsRepository.deleteOtherHoldsOfOwner(eventType.id, anonymousOwner.uidPrefix, slot.id);
+    }
 
     return this.slotsOutputService.getReservationSlotCreated(slot, reservationDuration);
   }

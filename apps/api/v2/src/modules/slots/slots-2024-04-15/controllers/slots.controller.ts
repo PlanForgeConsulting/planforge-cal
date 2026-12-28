@@ -22,6 +22,7 @@ import {
 } from "@nestjs/swagger";
 import { Request as ExpressRequest, Response as ExpressResponse } from "express";
 import { TRPC_ERROR_CODE, TRPC_ERROR_MAP, TRPCErrorCode } from "@/filters/trpc-exception.filter";
+import { getClientIp } from "@/lib/get-client-ip";
 import { AvailableSlotsService } from "@/lib/services/available-slots.service";
 import { SlotsService_2024_04_15 } from "@/modules/slots/slots-2024-04-15/services/slots.service";
 import type { RangeSlots, TimeSlots } from "@/modules/slots/slots-2024-04-15/services/slots-output.service";
@@ -64,7 +65,7 @@ export class SlotsController_2024_04_15 {
     @Res({ passthrough: true }) res: ExpressResponse,
     @Req() req: ExpressRequest
   ): Promise<ApiResponse<string>> {
-    const uid = await this.slotsService.reserveSlot(body, req.cookies?.uid);
+    const uid = await this.slotsService.reserveSlot(body, req.cookies?.uid, getClientIp(req));
 
     res.cookie("uid", uid);
     return {

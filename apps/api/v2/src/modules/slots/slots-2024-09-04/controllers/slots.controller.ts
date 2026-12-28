@@ -18,6 +18,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -28,8 +29,10 @@ import {
   ApiTags as DocsTags,
 } from "@nestjs/swagger";
 import { plainToClass } from "class-transformer";
+import { Request as ExpressRequest } from "express";
 import { VERSION_2024_09_04 } from "@/lib/api-versions";
 import { OPTIONAL_API_KEY_OR_ACCESS_TOKEN_HEADER, OPTIONAL_X_CAL_CLIENT_ID_HEADER } from "@/lib/docs/headers";
+import { getClientIp } from "@/lib/get-client-ip";
 import {
   AuthOptionalUser,
   GetOptionalUser,
@@ -283,9 +286,10 @@ export class SlotsController_2024_09_04 {
   @ApiHeader(OPTIONAL_API_KEY_OR_ACCESS_TOKEN_HEADER)
   async reserveSlot(
     @Body() body: ReserveSlotInput_2024_09_04,
-    @GetOptionalUser() user: AuthOptionalUser
+    @GetOptionalUser() user: AuthOptionalUser,
+    @Req() req?: ExpressRequest
   ): Promise<ReserveSlotOutputResponse_2024_09_04> {
-    const reservedSlot = await this.slotsService.reserveSlot(body, user?.id);
+    const reservedSlot = await this.slotsService.reserveSlot(body, user?.id, getClientIp(req));
 
     return {
       status: SUCCESS_STATUS,

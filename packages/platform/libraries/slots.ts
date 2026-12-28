@@ -10,6 +10,12 @@ export { BusyTimesService };
 
 export { NoSlotsNotificationService };
 
+export {
+  getReservationUidPrefix,
+  isReservableSlotRange,
+  resolveReservationUid,
+} from "@calcom/features/selectedSlots/lib/reservationOwner";
+
 // Round-robin slot validation removed (EE feature) — stub for API v2
 export async function validateRoundRobinSlotAvailability(
   _eventTypeId: number,
