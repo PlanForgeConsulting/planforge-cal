@@ -1,20 +1,21 @@
 import {
-  getGoogleCalendarCredential,
   createBookingScenario,
-  Timezones,
-  TestData,
+  getGoogleCalendarCredential,
   mockCalendarToHaveNoBusySlots,
   type ScenarioData,
+  TestData,
+  Timezones,
 } from "@calcom/testing/lib/bookingScenario/bookingScenario";
-
 import type { IncomingMessage } from "node:http";
-import { describe, test, beforeEach, vi } from "vitest";
-import type { z } from "zod";
-
 import { getAvailableSlotsService } from "@calcom/features/di/containers/AvailableSlots";
 import { prisma } from "@calcom/prisma";
-import type { getScheduleSchema, GetScheduleOptions } from "@calcom/trpc/server/routers/viewer/slots/types";
-
+import { createContextInner } from "@calcom/trpc/server/createContext";
+import { slotsRouter } from "@calcom/trpc/server/routers/viewer/slots/_router";
+import type { GetScheduleOptions, getScheduleSchema } from "@calcom/trpc/server/routers/viewer/slots/types";
+import { createCallerFactory } from "@calcom/trpc/server/trpc";
+import type { NextApiRequest, NextApiResponse } from "next";
+import { beforeEach, describe, test, vi } from "vitest";
+import type { z } from "zod";
 import { expect } from "./expects";
 import { setupAndTeardown } from "./setupAndTeardown";
 
@@ -400,5 +401,76 @@ describe("getSchedule", () => {
       // There are two unexpired slots
       expect(remainingSlots).toHaveLength(2);
     });
+
+    test("should reject reserveSlot with a range longer than the event length", async () => {
+      vi.setSystemTime("2024-05-31T01:30:00Z");
+      const yesterdayDateString = "2024-05-30";
+      const plus2DateString = "2024-06-02";
+      const plus5DateString = "2024-06-05";
+
+      await createBookingScenario(getBaseScenarioData());
+      await mockCalendarToHaveNoBusySlots("googlecalendar");
+
+      const caller = await createPublicSlotsCaller();
+      await expect(
+        caller.reserveSlot({
+          eventTypeId: 1,
+          slotUtcStartDate: `${plus2DateString}T04:00:00.000Z`,
+          slotUtcEndDate: "2027-06-02T04:00:00.000Z",
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      expect(await prisma.selectedSlots.findMany({ where: { userId: 101 } })).toHaveLength(0);
+
+      const schedule = await availableSlotsService.getAvailableSlots({
+        input: getTestScheduleInput({ yesterdayDateString, plus5DateString }),
+      });
+      expect(schedule).toHaveTimeSlots(istWorkHourSlots, { dateString: plus2DateString });
+    });
+
+    test("should block only the reserved slot when reserveSlot matches the event length", async () => {
+      vi.setSystemTime("2024-05-31T01:30:00Z");
+      const yesterdayDateString = "2024-05-30";
+      const plus2DateString = "2024-06-02";
+      const plus5DateString = "2024-06-05";
+
+      await createBookingScenario(getBaseScenarioData());
+      await mockCalendarToHaveNoBusySlots("googlecalendar");
+
+      const caller = await createPublicSlotsCaller();
+      await caller.reserveSlot({
+        eventTypeId: 1,
+        slotUtcStartDate: `${plus2DateString}T04:00:00.000Z`,
+        slotUtcEndDate: `${plus2DateString}T04:45:00.000Z`,
+      });
+
+      const schedule = await availableSlotsService.getAvailableSlots({
+        input: getTestScheduleInput({ yesterdayDateString, plus5DateString }),
+      });
+      expect(schedule).toHaveTimeSlots(istWorkHourSlots.slice(1), { dateString: plus2DateString });
+    });
   });
 });
+
+const istWorkHourSlots = [
+  "04:00:00.000Z",
+  "04:45:00.000Z",
+  "05:30:00.000Z",
+  "06:15:00.000Z",
+  "07:00:00.000Z",
+  "07:45:00.000Z",
+  "08:30:00.000Z",
+  "09:15:00.000Z",
+  "10:00:00.000Z",
+  "10:45:00.000Z",
+  "11:30:00.000Z",
+];
+
+const createPublicSlotsCaller = async () => {
+  const ctx = await createContextInner({ locale: "en", session: null });
+  return createCallerFactory(slotsRouter)({
+    ...ctx,
+    req: { cookies: {} } as NextApiRequest,
+    res: { setHeader: vi.fn() } as unknown as NextApiResponse,
+  });
+};
