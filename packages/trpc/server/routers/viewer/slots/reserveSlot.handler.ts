@@ -1,16 +1,13 @@
+import dayjs from "@calcom/dayjs";
+import { PrismaSelectedSlotRepository } from "@calcom/features/selectedSlots/repositories/PrismaSelectedSlotRepository";
+import { MINUTES_TO_BOOK, WEBAPP_URL } from "@calcom/lib/constants";
+import type { PrismaClient } from "@calcom/prisma";
+import { BookingStatus } from "@calcom/prisma/enums";
+import { EventTypeMetaDataSchema } from "@calcom/prisma/zod-utils";
+import { TRPCError } from "@trpc/server";
 import { serialize } from "cookie";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { v4 as uuid } from "uuid";
-
-import dayjs from "@calcom/dayjs";
-import { PrismaSelectedSlotRepository } from "@calcom/features/selectedSlots/repositories/PrismaSelectedSlotRepository";
-import { WEBAPP_URL } from "@calcom/lib/constants";
-import { MINUTES_TO_BOOK } from "@calcom/lib/constants";
-import type { PrismaClient } from "@calcom/prisma";
-import { BookingStatus } from "@calcom/prisma/enums";
-
-import { TRPCError } from "@trpc/server";
-
 import type { TReserveSlotInputSchema } from "./reserveSlot.schema";
 
 interface ReserveSlotOptions {
@@ -29,13 +26,31 @@ export const reserveSlotHandler = async ({ ctx, input }: ReserveSlotOptions) => 
   const releaseAt = dayjs.utc().add(parseInt(MINUTES_TO_BOOK), "minutes").format();
   const eventType = await prisma.eventType.findUnique({
     where: { id: eventTypeId },
-    select: { users: { select: { id: true } }, seatsPerTimeSlot: true },
+    select: { users: { select: { id: true } }, seatsPerTimeSlot: true, length: true, metadata: true },
   });
 
   if (!eventType) {
     throw new TRPCError({
       message: "Event type not found",
       code: "NOT_FOUND",
+    });
+  }
+
+  // The reserved range is treated as busy time for the host across all of their event types,
+  // so it must never exceed what a single booking of this event type could occupy.
+  const slotStart = dayjs.utc(slotUtcStartDate);
+  const slotEnd = dayjs.utc(slotUtcEndDate);
+  const multipleDuration = EventTypeMetaDataSchema.safeParse(eventType.metadata).data?.multipleDuration ?? [];
+  const maxSlotLengthInMinutes = Math.max(eventType.length, ...multipleDuration);
+  if (
+    !slotStart.isValid() ||
+    !slotEnd.isValid() ||
+    !slotEnd.isAfter(slotStart) ||
+    slotEnd.diff(slotStart, "minute", true) > maxSlotLengthInMinutes
+  ) {
+    throw new TRPCError({
+      message: `Reserved slot must end after it starts and be at most ${maxSlotLengthInMinutes} minutes long`,
+      code: "BAD_REQUEST",
     });
   }
 

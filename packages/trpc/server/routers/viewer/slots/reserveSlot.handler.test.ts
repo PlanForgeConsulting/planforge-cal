@@ -1,4 +1,5 @@
-import { vi, describe, it, expect, afterEach } from "vitest";
+import process from "node:process";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // We want to test that the UID cookie set by reserveSlotHandler is configured with the correct
 // SameSite and Secure attributes depending on the environment (http vs https).
@@ -21,11 +22,17 @@ vi.mock("@calcom/features/selectedSlots/repositories/PrismaSelectedSlotRepositor
 }));
 
 // A tiny helper to build a canned handler context with stubbed Prisma methods.
-const buildContext = () => {
+const buildContext = (eventTypeOverrides: { length?: number; metadata?: unknown } = {}) => {
   const prismaStub = {
     eventType: {
       // Return a minimal event type that will exercise the happy path.
-      findUnique: vi.fn().mockResolvedValue({ users: [{ id: 1 }], seatsPerTimeSlot: null }),
+      findUnique: vi.fn().mockResolvedValue({
+        users: [{ id: 1 }],
+        seatsPerTimeSlot: null,
+        length: 15,
+        metadata: null,
+        ...eventTypeOverrides,
+      }),
     },
     booking: {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -101,5 +108,47 @@ describe("reserveSlotHandler cookie settings", () => {
     const cookie = getCookieHeader();
     expect(cookie).toMatch(/SameSite=Lax/);
     expect(cookie).not.toMatch(/Secure/);
+  });
+});
+
+describe("reserveSlotHandler slot range", () => {
+  const slotUtcStartDate = "2024-06-02T04:00:00.000Z";
+
+  const reserve = async (
+    slotUtcEndDate: string,
+    eventTypeOverrides?: { length?: number; metadata?: unknown }
+  ) => {
+    const { reserveSlotHandler } = await dynamicImportHandler();
+    const { prismaStub, reqStub, resStub } = buildContext(eventTypeOverrides);
+    const result = reserveSlotHandler({
+      ctx: { prisma: prismaStub, req: reqStub, res: resStub },
+      input: { slotUtcStartDate, slotUtcEndDate, eventTypeId: 1, _isDryRun: false },
+    });
+    return { result, prismaStub };
+  };
+
+  it("reserves a slot matching the event length", async () => {
+    const { result, prismaStub } = await reserve("2024-06-02T04:15:00.000Z");
+    await expect(result).resolves.toHaveProperty("uid");
+    expect(prismaStub.selectedSlots.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts the longest of the event's variable lengths", async () => {
+    const { result } = await reserve("2024-06-02T05:00:00.000Z", {
+      metadata: { multipleDuration: [15, 30, 60] },
+    });
+    await expect(result).resolves.toHaveProperty("uid");
+  });
+
+  it.each([
+    ["longer than the event length", "2024-06-02T04:16:00.000Z"],
+    ["spanning several years", "2027-06-02T04:00:00.000Z"],
+    ["ending before it starts", "2024-06-02T03:45:00.000Z"],
+    ["with zero length", slotUtcStartDate],
+    ["with an unparseable end", "not-a-date"],
+  ])("rejects a slot %s without storing it", async (_label, slotUtcEndDate) => {
+    const { result, prismaStub } = await reserve(slotUtcEndDate);
+    await expect(result).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(prismaStub.selectedSlots.upsert).not.toHaveBeenCalled();
   });
 });
