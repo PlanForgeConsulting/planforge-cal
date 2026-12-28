@@ -569,7 +569,10 @@ export class AvailableSlotsService {
 
             const selectedDuration = (duration || eventType.length) ?? 0;
 
-            const { title: durationTitle, source: durationSource } = LimitSources.eventDurationLimit({ limit, unit });
+            const { title: durationTitle, source: durationSource } = LimitSources.eventDurationLimit({
+              limit,
+              unit,
+            });
 
             if (selectedDuration > limit) {
               limitManager.addBusyTime({
@@ -682,8 +685,6 @@ export class AvailableSlotsService {
     loggerWithEventDetails,
     startTime,
     endTime,
-    bypassBusyCalendarTimes,
-    silentCalendarFailures,
     mode,
   }: {
     input: TGetScheduleInputSchema;
@@ -699,8 +700,6 @@ export class AvailableSlotsService {
     loggerWithEventDetails: Logger<unknown>;
     startTime: ReturnType<(typeof AvailableSlotsService)["prototype"]["getStartTime"]>;
     endTime: Dayjs;
-    bypassBusyCalendarTimes: boolean;
-    silentCalendarFailures: boolean;
     mode?: CalendarFetchMode;
   }) {
     const usersWithCredentials = this.getUsersWithCredentials({
@@ -814,8 +813,6 @@ export class AvailableSlotsService {
         beforeEventBuffer: eventType.beforeEventBuffer,
         duration: input.duration || 0,
         returnDateOverrides: false,
-        bypassBusyCalendarTimes,
-        silentlyHandleCalendarFailures: silentCalendarFailures,
         mode,
       },
       initialData: {
@@ -895,12 +892,6 @@ export class AvailableSlotsService {
   }
 
   async _getAvailableSlots({ input, ctx }: GetScheduleOptions): Promise<IGetAvailableSlots> {
-    const {
-      _enableTroubleshooter: enableTroubleshooter = false,
-      _bypassCalendarBusyTimes: bypassBusyCalendarTimes = false,
-      _silentCalendarFailures: silentCalendarFailures = false,
-      queuedFormResponseId,
-    } = input;
     const orgDetails = input?.orgSlug
       ? {
           currentOrgDomain: input.orgSlug,
@@ -1017,8 +1008,6 @@ export class AvailableSlotsService {
           hasFallbackRRHosts && endTime.isBefore(twoWeeksFromNow)
             ? this.getStartTime(twoWeeksFromNow.format(), input.timeZone, eventType.minimumBookingNotice)
             : endTime,
-        bypassBusyCalendarTimes,
-        silentCalendarFailures,
         mode,
       });
 
@@ -1044,8 +1033,6 @@ export class AvailableSlotsService {
             loggerWithEventDetails,
             startTime: dayjs(),
             endTime: twoWeeksFromNow,
-            bypassBusyCalendarTimes,
-            silentCalendarFailures,
             mode,
           });
           if (
@@ -1080,8 +1067,6 @@ export class AvailableSlotsService {
             loggerWithEventDetails,
             startTime,
             endTime,
-            bypassBusyCalendarTimes,
-            silentCalendarFailures,
             mode,
           }));
         aggregatedAvailability = getAggregatedAvailability(allUsersAvailability, eventType.schedulingType);
@@ -1406,30 +1391,8 @@ export class AvailableSlotsService {
       }
     }
 
-    const troubleshooterData = enableTroubleshooter
-      ? {
-          troubleshooter: {
-            routedTeamMemberIds: routedTeamMemberIds,
-            // One that Salesforce asked for
-            askedContactOwner: contactOwnerEmailFromInput,
-            // One that we used as per Routing skipContactOwner flag
-            consideredContactOwner: contactOwnerEmail,
-            // All hosts that have been checked for availability. If no routedTeamMemberIds are provided, this will be same as hosts.
-            routedHosts: usersWithCredentials.map((user) => {
-              return {
-                userId: user.id,
-              };
-            }),
-            hostsAfterSegmentMatching: allHosts.map((host) => ({
-              userId: host.user.id,
-            })),
-          },
-        }
-      : null;
-
     return {
       slots: filteredSlotsMappedToDate,
-      ...troubleshooterData,
     };
   }
 }

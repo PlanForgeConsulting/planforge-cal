@@ -66,7 +66,6 @@ const BookerPlatformWrapperComponent = (
     onTimeslotsLoaded,
     startTime: customStartTime,
     showNoAvailabilityDialog,
-    silentlyHandleCalendarFailures = false,
     hideEventMetadata = false,
     defaultPhoneCountry,
     rrHostSubsetIds,
@@ -313,7 +312,6 @@ const BookerPlatformWrapperComponent = (
       event?.data?.id != null,
     orgSlug: props.entity?.orgSlug ?? undefined,
     eventTypeSlug: isDynamic ? "dynamic" : eventSlug || "",
-    _silentCalendarFailures: silentlyHandleCalendarFailures,
     ...routingParams,
   });
 
