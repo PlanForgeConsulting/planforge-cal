@@ -1,8 +1,8 @@
 import { VideoApiAdapterMap } from "@calcom/app-store/video.adapters.generated";
+import { BookingAccessService } from "@calcom/features/bookings/services/BookingAccessService";
+import { prisma } from "@calcom/prisma";
 import type { TrpcSessionUser } from "@calcom/trpc/server/types";
-
 import { TRPCError } from "@trpc/server";
-
 import type { TGetMeetingInformationInputSchema } from "./getMeetingInformation.schema";
 
 type GetMeetingInformationOptions = {
@@ -12,8 +12,16 @@ type GetMeetingInformationOptions = {
   input: TGetMeetingInformationInputSchema;
 };
 
-export const getMeetingInformationHandler = async ({ ctx: _ctx, input }: GetMeetingInformationOptions) => {
+export const getMeetingInformationHandler = async ({ ctx, input }: GetMeetingInformationOptions) => {
   const { roomName } = input;
+
+  const hasAccess = await new BookingAccessService(prisma).doesUserIdHaveAccessToCalVideoRoom({
+    userId: ctx.user.id,
+    roomName,
+  });
+  if (!hasAccess) {
+    throw new TRPCError({ code: "FORBIDDEN" });
+  }
 
   try {
     const dailyVideoAdapterImport = VideoApiAdapterMap.dailyvideo;
