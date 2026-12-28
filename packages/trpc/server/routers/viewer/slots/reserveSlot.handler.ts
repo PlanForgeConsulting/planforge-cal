@@ -1,16 +1,17 @@
-import { serialize } from "cookie";
-import type { NextApiRequest, NextApiResponse } from "next";
-import { v4 as uuid } from "uuid";
-
 import dayjs from "@calcom/dayjs";
+import {
+  isReservableSlotRange,
+  resolveReservationUid,
+} from "@calcom/features/selectedSlots/lib/reservationOwner";
 import { PrismaSelectedSlotRepository } from "@calcom/features/selectedSlots/repositories/PrismaSelectedSlotRepository";
-import { WEBAPP_URL } from "@calcom/lib/constants";
-import { MINUTES_TO_BOOK } from "@calcom/lib/constants";
+import { MINUTES_TO_BOOK, WEBAPP_URL } from "@calcom/lib/constants";
+import getIP from "@calcom/lib/getIP";
 import type { PrismaClient } from "@calcom/prisma";
 import { BookingStatus } from "@calcom/prisma/enums";
-
+import { EventTypeMetaDataSchema } from "@calcom/prisma/zod-utils";
 import { TRPCError } from "@trpc/server";
-
+import { serialize } from "cookie";
+import type { NextApiRequest, NextApiResponse } from "next";
 import type { TReserveSlotInputSchema } from "./reserveSlot.schema";
 
 interface ReserveSlotOptions {
@@ -23,19 +24,36 @@ interface ReserveSlotOptions {
 }
 export const reserveSlotHandler = async ({ ctx, input }: ReserveSlotOptions) => {
   const { prisma, req, res } = ctx;
-  const uid = req?.cookies?.uid || uuid();
+  const { uid, uidPrefix } = resolveReservationUid({
+    ip: req?.headers ? getIP(req) : undefined,
+    existingUid: req?.cookies?.uid,
+  });
 
   const { slotUtcStartDate, slotUtcEndDate, eventTypeId, _isDryRun } = input;
   const releaseAt = dayjs.utc().add(parseInt(MINUTES_TO_BOOK), "minutes").format();
   const eventType = await prisma.eventType.findUnique({
     where: { id: eventTypeId },
-    select: { users: { select: { id: true } }, seatsPerTimeSlot: true },
+    select: { users: { select: { id: true } }, seatsPerTimeSlot: true, length: true, metadata: true },
   });
 
   if (!eventType) {
     throw new TRPCError({
       message: "Event type not found",
       code: "NOT_FOUND",
+    });
+  }
+
+  if (
+    !isReservableSlotRange({
+      slotUtcStartDate,
+      slotUtcEndDate,
+      eventLength: eventType.length,
+      multipleDuration: EventTypeMetaDataSchema.safeParse(eventType.metadata).data?.multipleDuration,
+    })
+  ) {
+    throw new TRPCError({
+      message: "Slot range does not match a bookable duration of this event type",
+      code: "BAD_REQUEST",
     });
   }
 
@@ -107,6 +125,11 @@ export const reserveSlotHandler = async ({ ctx, input }: ReserveSlotOptions) => 
         code: "NOT_FOUND",
       });
     }
+    await slotsRepo.deleteOtherHoldsOfOwner({
+      eventTypeId,
+      uidPrefix,
+      keep: { uid, utcStartIso: slotUtcStartDate, utcEndIso: slotUtcEndDate },
+    });
   }
   // We need this cookie to be accessible from embeds where the booking flow is displayed within an iframe on a different origin.
   // For third‑party iframe contexts (embeds on other sites), browsers require SameSite=None and Secure to make the cookie available.

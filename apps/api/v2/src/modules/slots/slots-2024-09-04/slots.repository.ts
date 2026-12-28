@@ -62,9 +62,9 @@ export class SlotsRepository_2024_09_04 {
     slotUtcStartDate: string,
     slotUtcEndDate: string,
     isSeat: boolean,
-    duration: number
+    duration: number,
+    uid: string = uuid()
   ) {
-    const uid = uuid();
     const reservationUntil = DateTime.utc().plus({ minutes: duration }).toISO();
 
     return this.dbWrite.prisma.selectedSlots.create({
@@ -99,6 +99,12 @@ export class SlotsRepository_2024_09_04 {
         releaseAt: reservationUntil,
         eventTypeId,
       },
+    });
+  }
+
+  async deleteOtherHoldsOfOwner(eventTypeId: number, uidPrefix: string, keepId: number) {
+    return this.dbWrite.prisma.selectedSlots.deleteMany({
+      where: { eventTypeId, uid: { startsWith: uidPrefix }, id: { not: keepId } },
     });
   }
 

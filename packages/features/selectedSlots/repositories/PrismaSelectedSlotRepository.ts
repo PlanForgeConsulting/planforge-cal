@@ -89,4 +89,26 @@ export class PrismaSelectedSlotRepository implements ISelectedSlotRepository {
       },
     });
   }
+
+  async deleteOtherHoldsOfOwner({
+    eventTypeId,
+    uidPrefix,
+    keep,
+  }: {
+    eventTypeId: number;
+    uidPrefix: string;
+    keep: TimeSlot & { uid: string };
+  }) {
+    return this.prismaClient.selectedSlots.deleteMany({
+      where: {
+        eventTypeId,
+        uid: { startsWith: uidPrefix },
+        NOT: {
+          uid: keep.uid,
+          slotUtcStartDate: keep.utcStartIso,
+          slotUtcEndDate: keep.utcEndIso,
+        },
+      },
+    });
+  }
 }

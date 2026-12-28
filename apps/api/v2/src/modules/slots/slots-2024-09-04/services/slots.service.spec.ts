@@ -15,6 +15,8 @@ describe("SlotsService_2024_09_04", () => {
   let eventTypesRepository: EventTypesRepository_2024_06_14;
   let availableSlotsService: AvailableSlotsService;
   let slotsInputService: SlotsInputService_2024_09_04;
+  let slotsRepository: SlotsRepository_2024_09_04;
+  let slotsOutputService: SlotsOutputService_2024_09_04;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -72,6 +74,8 @@ describe("SlotsService_2024_09_04", () => {
     slotsInputService = module.get<SlotsInputService_2024_09_04>(SlotsInputService_2024_09_04);
     eventTypesRepository = module.get<EventTypesRepository_2024_06_14>(EventTypesRepository_2024_06_14);
     availableSlotsService = module.get<AvailableSlotsService>(AvailableSlotsService);
+    slotsRepository = module.get<SlotsRepository_2024_09_04>(SlotsRepository_2024_09_04);
+    slotsOutputService = module.get<SlotsOutputService_2024_09_04>(SlotsOutputService_2024_09_04);
 
     jest.clearAllMocks();
   });
@@ -380,6 +384,51 @@ describe("SlotsService_2024_09_04", () => {
         }),
         ctx: {},
       });
+    });
+  });
+
+  describe("reserveSlot", () => {
+    const input = { eventTypeId: 10, slotStart: "2050-01-03T09:00:00.000Z" };
+
+    beforeEach(() => {
+      eventTypesRepository.getEventTypeWithHosts = jest.fn().mockResolvedValue({
+        id: 10,
+        userId: 5,
+        length: 60,
+        seatsPerTimeSlot: null,
+        schedulingType: null,
+        metadata: null,
+        hosts: [],
+      });
+      slotsRepository.findActiveOverlappingBooking = jest.fn().mockResolvedValue(null);
+      slotsRepository.getOverlappingSlotReservation = jest.fn().mockResolvedValue(null);
+      slotsRepository.createSlot = jest
+        .fn()
+        .mockImplementation((_userId, _eventTypeId, _start, _end, _isSeat, _duration, uid) =>
+          Promise.resolve({ id: 42, uid })
+        );
+      slotsRepository.deleteOtherHoldsOfOwner = jest.fn().mockResolvedValue({ count: 0 });
+      slotsOutputService.getReservationSlotCreated = jest.fn().mockImplementation((slot) => slot);
+    });
+
+    it("keeps one anonymous hold per event type for each client network", async () => {
+      await service.reserveSlot(input, undefined, "203.0.113.7");
+      await service.reserveSlot(input, undefined, "203.0.113.7");
+
+      const [firstUid, secondUid] = (slotsRepository.createSlot as jest.Mock).mock.calls.map(
+        (call) => call[6]
+      );
+      const uidPrefix = firstUid.slice(0, firstUid.indexOf("-") + 1);
+      expect(secondUid).not.toBe(firstUid);
+      expect(secondUid.startsWith(uidPrefix)).toBe(true);
+      expect(slotsRepository.deleteOtherHoldsOfOwner).toHaveBeenLastCalledWith(10, uidPrefix, 42);
+    });
+
+    it("does not limit holds made by authenticated callers", async () => {
+      await service.reserveSlot(input, 5, "203.0.113.7");
+
+      expect((slotsRepository.createSlot as jest.Mock).mock.calls[0][6]).toBeUndefined();
+      expect(slotsRepository.deleteOtherHoldsOfOwner).not.toHaveBeenCalled();
     });
   });
 });

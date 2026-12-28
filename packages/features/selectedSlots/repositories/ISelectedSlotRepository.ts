@@ -21,4 +21,9 @@ export interface ISelectedSlotRepository {
     currentTimeInUtc: string;
   }): Promise<Array<Omit<SelectedSlot, "releaseAt">>>;
   deleteManyExpiredSlots(args: { eventTypeId: number; currentTimeInUtc: string }): Promise<{ count: number }>;
+  deleteOtherHoldsOfOwner(args: {
+    eventTypeId: number;
+    uidPrefix: string;
+    keep: TimeSlot & { uid: string };
+  }): Promise<{ count: number }>;
 }
