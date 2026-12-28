@@ -312,16 +312,23 @@ export class SlotsController_2024_09_04 {
   }
 
   @Patch("/reservations/:uid")
+  @UseGuards(OptionalApiAuthGuard)
   @ApiOperation({
     summary: "Update a reserved slot",
-    description: `<Note>Please make sure to pass in the cal-api-version header value as mentioned in the Headers section. Not passing the correct value will default to an older version of this endpoint.</Note>`,
+    description: `If you authenticate using oAuth credentials, api key or access token then you can also specify custom duration for how long the slot should be reserved for (defaults to 5 minutes).
+    The event type of a reservation can not be changed.
+
+    <Note>Please make sure to pass in the cal-api-version header value as mentioned in the Headers section. Not passing the correct value will default to an older version of this endpoint.</Note>`,
   })
+  @ApiHeader(OPTIONAL_X_CAL_CLIENT_ID_HEADER)
+  @ApiHeader(OPTIONAL_API_KEY_OR_ACCESS_TOKEN_HEADER)
   @HttpCode(HttpStatus.OK)
   async updateReservedSlot(
     @Body() body: ReserveSlotInput_2024_09_04,
-    @Param("uid") uid: string
+    @Param("uid") uid: string,
+    @GetOptionalUser() user: AuthOptionalUser
   ): Promise<ReserveSlotOutputResponse_2024_09_04> {
-    const reservedSlot = await this.slotsService.updateReservedSlot(body, uid);
+    const reservedSlot = await this.slotsService.updateReservedSlot(body, uid, user?.id);
 
     return {
       status: SUCCESS_STATUS,

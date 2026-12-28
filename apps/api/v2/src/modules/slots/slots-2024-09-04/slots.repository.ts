@@ -81,7 +81,6 @@ export class SlotsRepository_2024_09_04 {
   }
 
   async updateSlot(
-    eventTypeId: number,
     slotUtcStartDate: string,
     slotUtcEndDate: string,
     id: number,
@@ -97,7 +96,6 @@ export class SlotsRepository_2024_09_04 {
         slotUtcEndDate,
         slotUtcStartDate,
         releaseAt: reservationUntil,
-        eventTypeId,
       },
     });
   }

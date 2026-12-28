@@ -268,15 +268,41 @@ export class SlotsService_2024_09_04 {
     return this.slotsOutputService.getReservationSlot(slot);
   }
 
-  async updateReservedSlot(input: ReserveSlotInput_2024_09_04, uid: string) {
+  async updateReservedSlot(input: ReserveSlotInput_2024_09_04, uid: string, authUserId?: number) {
+    if (input.reservationDuration && !authUserId) {
+      throw new UnauthorizedException(
+        "reservationDuration can only be used for authenticated requests - use access token, api key or OAuth credentials"
+      );
+    }
+
     const dbSlot = await this.slotsRepository.getByUid(uid);
     if (!dbSlot) {
       throw new NotFoundException(`Slot with uid=${uid} not found`);
     }
 
-    const eventType = await this.eventTypeRepository.getEventTypeWithHosts(input.eventTypeId);
+    // The reservation stays bound to the host of its original event type, so authorization and the
+    // update must both target that event type rather than one supplied by the caller.
+    if (input.eventTypeId !== dbSlot.eventTypeId) {
+      throw new BadRequestException(
+        `Slot with uid=${uid} belongs to event type with ID=${dbSlot.eventTypeId} and can not be moved to event type with ID=${input.eventTypeId}`
+      );
+    }
+
+    const eventType = await this.eventTypeRepository.getEventTypeWithHosts(dbSlot.eventTypeId);
     if (!eventType) {
-      throw new NotFoundException(`Event Type with ID=${input.eventTypeId} not found`);
+      throw new NotFoundException(`Event Type with ID=${dbSlot.eventTypeId} not found`);
+    }
+
+    if (input.reservationDuration && authUserId) {
+      const canSpecifyCustomReservationDuration = await this.canSpecifyCustomReservationDuration(
+        authUserId,
+        eventType
+      );
+      if (!canSpecifyCustomReservationDuration) {
+        throw new ForbiddenException(
+          "authenticated user is not owner of event type, does not have memberships in common with owner of the event type, nor does belong to event type's team or org."
+        );
+      }
     }
 
     const startDate = DateTime.fromISO(input.slotStart, { zone: "utc" });
@@ -294,7 +320,7 @@ export class SlotsService_2024_09_04 {
     }
 
     const booking = await this.slotsRepository.findActiveOverlappingBooking(
-      input.eventTypeId,
+      eventType.id,
       startDate.toJSDate(),
       endDate.toJSDate()
     );
@@ -305,7 +331,7 @@ export class SlotsService_2024_09_04 {
         const seatsLeft = eventType.seatsPerTimeSlot - attendeesCount;
         if (seatsLeft < 1) {
           throw new UnprocessableEntityException(
-            `Booking with id=${input.eventTypeId} at ${input.slotStart} has no more seats left.`
+            `Booking with id=${eventType.id} at ${input.slotStart} has no more seats left.`
           );
         }
       }
@@ -318,10 +344,9 @@ export class SlotsService_2024_09_04 {
 
     const reservationDuration = input.reservationDuration ?? DEFAULT_RESERVATION_DURATION;
 
-    await this.checkSlotOverlap(input.eventTypeId, startDate.toISO(), endDate.toISO());
+    await this.checkSlotOverlap(eventType.id, startDate.toISO(), endDate.toISO());
 
     const slot = await this.slotsRepository.updateSlot(
-      eventType.id,
       startDate.toISO(),
       endDate.toISO(),
       dbSlot.id,
