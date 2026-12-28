@@ -1,6 +1,3 @@
-import short from "short-uuid";
-import { v5 as uuidv5 } from "uuid";
-
 import { DailyLocationType } from "@calcom/app-store/constants";
 import { getDailyAppKeys } from "@calcom/app-store/dailyvideo/lib/getDailyAppKeys";
 import { getVideoAdapters } from "@calcom/app-store/getVideoAdapters";
@@ -11,11 +8,17 @@ import logger from "@calcom/lib/logger";
 import { getPiiFreeCalendarEvent, getPiiFreeCredential } from "@calcom/lib/piiFreeData";
 import { safeStringify } from "@calcom/lib/safeStringify";
 import { prisma } from "@calcom/prisma";
-import type { GetRecordingsResponseSchema, GetAccessLinkResponseSchema } from "@calcom/prisma/zod-utils";
+import type {
+  GetAccessLinkResponseSchema,
+  GetRecordingsResponseSchema,
+  RecordingItemSchema,
+} from "@calcom/prisma/zod-utils";
 import type { CalendarEvent, EventBusyDate } from "@calcom/types/Calendar";
-import type { CredentialPayload, CredentialForCalendarService } from "@calcom/types/Credential";
+import type { CredentialForCalendarService, CredentialPayload } from "@calcom/types/Credential";
 import type { EventResult, PartialReference } from "@calcom/types/EventManager";
 import type { VideoCallData } from "@calcom/types/VideoApiAdapter";
+import short from "short-uuid";
+import { v5 as uuidv5 } from "uuid";
 
 const log = logger.getSubLogger({ prefix: ["[features/conferencing/lib] videoClient"] });
 
@@ -266,6 +269,31 @@ const getDownloadLinkOfCalVideoByRecordingId = async (
   return videoAdapter?.getRecordingDownloadLink?.(recordingId);
 };
 
+const getCalVideoRecordingById = async (recordingId: string): Promise<RecordingItemSchema | undefined> => {
+  let dailyAppKeys: Awaited<ReturnType<typeof getDailyAppKeys>>;
+  try {
+    dailyAppKeys = await getDailyAppKeys();
+  } catch {
+    console.error("Error: Cal video provider is not installed.");
+    return;
+  }
+  const [videoAdapter] = await getVideoAdapters([
+    {
+      id: 0,
+      appId: CAL_VIDEO,
+      type: CAL_VIDEO_TYPE,
+      userId: null,
+      user: { email: "" },
+      teamId: null,
+      key: dailyAppKeys,
+      encryptedKey: null,
+      invalid: false,
+      delegationCredentialId: null,
+    },
+  ]);
+  return videoAdapter?.getRecording?.(recordingId);
+};
+
 const getAllTranscriptsAccessLinkFromRoomName = async (roomName: string) => {
   let dailyAppKeys: Awaited<ReturnType<typeof getDailyAppKeys>>;
   try {
@@ -438,6 +466,7 @@ export {
   deleteMeeting,
   getRecordingsOfCalVideoByRoomName,
   getDownloadLinkOfCalVideoByRecordingId,
+  getCalVideoRecordingById,
   getAllTranscriptsAccessLinkFromRoomName,
   getAllTranscriptsAccessLinkFromMeetingId,
   submitBatchProcessorTranscriptionJob,

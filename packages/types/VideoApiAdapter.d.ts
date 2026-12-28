@@ -4,7 +4,11 @@ import type {
   TGetTranscriptAccessLink,
   TGetMeetingInformationResponsesSchema,
 } from "@calcom/app-store/dailyvideo/zod";
-import type { GetRecordingsResponseSchema, GetAccessLinkResponseSchema } from "@calcom/prisma/zod-utils";
+import type {
+  GetRecordingsResponseSchema,
+  GetAccessLinkResponseSchema,
+  RecordingItemSchema,
+} from "@calcom/prisma/zod-utils";
 
 import type { EventBusyDate } from "./Calendar";
 import type { CredentialPayload } from "./Credential";
@@ -28,6 +32,8 @@ export type VideoApiAdapter =
       getAvailability(dateFrom?: string, dateTo?: string): Promise<EventBusyDate[]>;
 
       getRecordings?(roomName: string): Promise<GetRecordingsResponseSchema>;
+
+      getRecording?(recordingId: string): Promise<RecordingItemSchema>;
 
       getRecordingDownloadLink?(recordingId: string): Promise<GetAccessLinkResponseSchema>;
 

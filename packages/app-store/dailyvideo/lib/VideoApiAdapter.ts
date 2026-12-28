@@ -1,31 +1,34 @@
-import { z } from "zod";
-
+import process from "node:process";
 import { getDailyAppKeys } from "@calcom/app-store/dailyvideo/lib/getDailyAppKeys";
 import { prisma } from "@calcom/prisma";
-import type { GetRecordingsResponseSchema, GetAccessLinkResponseSchema } from "@calcom/prisma/zod-utils";
+import type {
+  GetAccessLinkResponseSchema,
+  GetRecordingsResponseSchema,
+  RecordingItemSchema,
+} from "@calcom/prisma/zod-utils";
 import {
-  getRecordingsResponseSchema,
   getAccessLinkResponseSchema,
+  getRecordingsResponseSchema,
   recordingItemSchema,
 } from "@calcom/prisma/zod-utils";
 import type { CalendarEvent } from "@calcom/types/Calendar";
 import type { CredentialForCalendarService } from "@calcom/types/Credential";
 import type { PartialReference } from "@calcom/types/EventManager";
 import type { VideoApiAdapter, VideoCallData } from "@calcom/types/VideoApiAdapter";
-
+import { z } from "zod";
+import type { batchProcessorBody, TGetTranscriptAccessLink, TSubmitBatchProcessorJobRes } from "../zod";
 import {
-  ZSubmitBatchProcessorJobRes,
-  ZGetTranscriptAccessLink,
   getMeetingInformationResponseSchema,
-  TGetMeetingInformationResponsesSchema,
+  type TGetMeetingInformationResponsesSchema,
+  ZGetTranscriptAccessLink,
+  ZSubmitBatchProcessorJobRes,
 } from "../zod";
-import type { TSubmitBatchProcessorJobRes, TGetTranscriptAccessLink, batchProcessorBody } from "../zod";
 import { fetcher } from "./dailyApiFetcher";
 import {
   dailyReturnTypeSchema,
-  getTranscripts,
   getBatchProcessJobs,
   getRooms,
+  getTranscripts,
   meetingTokenSchema,
   ZGetMeetingTokenResponseSchema,
 } from "./types";
@@ -405,7 +408,7 @@ const DailyVideoApiAdapter = (): VideoApiAdapter => {
       createOrUpdateMeeting(`/rooms/${bookingRef.uid}`, event, region),
     getRecordings: async (roomName: string): Promise<GetRecordingsResponseSchema> => {
       try {
-        const res = await fetcher(`/recordings?room_name=${roomName}`).then(
+        const res = await fetcher(`/recordings?room_name=${encodeURIComponent(roomName)}`).then(
           getRecordingsResponseSchema.parse
         );
         return Promise.resolve(res);
@@ -413,12 +416,21 @@ const DailyVideoApiAdapter = (): VideoApiAdapter => {
         throw new Error("Something went wrong! Unable to get recording");
       }
     },
+    getRecording: async (recordingId: string): Promise<RecordingItemSchema> => {
+      try {
+        return await fetcher(`/recordings/${encodeURIComponent(recordingId)}`).then(
+          recordingItemSchema.parse
+        );
+      } catch {
+        throw new Error("Something went wrong! Unable to get recording");
+      }
+    },
     createInstantCalVideoRoom: (endTime: string) => createInstantMeeting(endTime, region),
     getRecordingDownloadLink: async (recordingId: string): Promise<GetAccessLinkResponseSchema> => {
       try {
-        const res = await fetcher(`/recordings/${recordingId}/access-link?valid_for_secs=43200`).then(
-          getAccessLinkResponseSchema.parse
-        );
+        const res = await fetcher(
+          `/recordings/${encodeURIComponent(recordingId)}/access-link?valid_for_secs=43200`
+        ).then(getAccessLinkResponseSchema.parse);
         return Promise.resolve(res);
       } catch (err) {
         console.log("err", err);
