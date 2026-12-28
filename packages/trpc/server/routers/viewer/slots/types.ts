@@ -33,9 +33,6 @@ export const getScheduleSchemaObject = z.object({
   routedTeamMemberIds: z.array(z.number()).nullish(),
   skipContactOwner: z.boolean().nullish(),
   rrHostSubsetIds: z.array(z.number()).nullish(),
-  _enableTroubleshooter: z.boolean().optional(),
-  _bypassCalendarBusyTimes: z.boolean().optional(),
-  _silentCalendarFailures: z.boolean().optional(),
   queuedFormResponseId: z.string().nullish(),
   email: z.string().nullish(),
 });

@@ -89,6 +89,7 @@ export type BookerPlatformWrapperAtomProps = Omit<
   onTimeslotsLoaded?: (slots: Record<string, Slot[]>) => void;
   startTime?: string | Date;
   roundRobinHideOrgAndTeam?: boolean;
+  /** @deprecated No longer has any effect: the public slots API always respects connected calendar failures. */
   silentlyHandleCalendarFailures?: boolean;
   hideEventMetadata?: boolean;
   defaultPhoneCountry?: CountryCode;
