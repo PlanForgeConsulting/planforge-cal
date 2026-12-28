@@ -1,3 +1,5 @@
+import { BookingReferenceRepository } from "@calcom/features/bookingReference/repositories/BookingReferenceRepository";
+import { MembershipRepository } from "@calcom/features/membership/repositories/MembershipRepository";
 import { UserRepository } from "@calcom/features/users/repositories/UserRepository";
 import type { PrismaClient } from "@calcom/prisma";
 import { MembershipRole } from "@calcom/prisma/enums";
@@ -7,6 +9,8 @@ import { BookingAccessService } from "./BookingAccessService";
 
 vi.mock("../repositories/BookingRepository");
 vi.mock("@calcom/features/users/repositories/UserRepository");
+vi.mock("@calcom/features/membership/repositories/MembershipRepository");
+vi.mock("@calcom/features/bookingReference/repositories/BookingReferenceRepository");
 
 vi.mock("@calcom/prisma", () => ({
   default: {},
@@ -18,9 +22,13 @@ describe("BookingAccessService", () => {
   let mockPrismaClient: PrismaClient;
   let mockBookingRepo: {
     findByUidIncludeEventType: ReturnType<typeof vi.fn>;
+    findByIdIncludeEventType: ReturnType<typeof vi.fn>;
   };
   let mockUserRepo: {
     getUserOrganizationAndTeams: ReturnType<typeof vi.fn>;
+  };
+  let mockMembershipRepo: {
+    findUniqueByUserIdAndTeamId: ReturnType<typeof vi.fn>;
   };
   let mockPermissionCheckService: {
     checkPermission: ReturnType<typeof vi.fn>;
@@ -33,10 +41,15 @@ describe("BookingAccessService", () => {
 
     mockBookingRepo = {
       findByUidIncludeEventType: vi.fn(),
+      findByIdIncludeEventType: vi.fn(),
     };
 
     mockUserRepo = {
       getUserOrganizationAndTeams: vi.fn(),
+    };
+
+    mockMembershipRepo = {
+      findUniqueByUserIdAndTeamId: vi.fn(),
     };
 
     mockPermissionCheckService = {
@@ -48,6 +61,9 @@ describe("BookingAccessService", () => {
     });
     vi.mocked(UserRepository).mockImplementation(function () {
       return mockUserRepo as any;
+    });
+    vi.mocked(MembershipRepository).mockImplementation(function () {
+      return mockMembershipRepo as unknown as MembershipRepository;
     });
 
     service = new BookingAccessService(mockPrismaClient);
@@ -342,6 +358,90 @@ describe("BookingAccessService", () => {
         expect(result).toBe(false);
         expect(mockPermissionCheckService.checkPermission).toHaveBeenCalledTimes(2);
       });
+    });
+  });
+
+  describe("team permission fallback roles", () => {
+    const teamBooking = { userId: 456, eventType: { teamId: 100 }, attendees: [] };
+
+    beforeEach(() => {
+      service = new BookingAccessService(mockPrismaClient);
+      mockBookingRepo.findByUidIncludeEventType.mockResolvedValue(teamBooking);
+    });
+
+    it.each([
+      { role: MembershipRole.ADMIN, accepted: true, expected: true },
+      { role: MembershipRole.OWNER, accepted: true, expected: true },
+      { role: MembershipRole.MEMBER, accepted: true, expected: false },
+      { role: MembershipRole.ADMIN, accepted: false, expected: false },
+    ])("returns $expected for an accepted=$accepted $role of the event type's team", async ({
+      role,
+      accepted,
+      expected,
+    }) => {
+      mockMembershipRepo.findUniqueByUserIdAndTeamId.mockResolvedValue({ role, accepted });
+
+      const result = await service.doesUserIdHaveAccessToBooking({ userId: 123, bookingUid: "team-booking" });
+
+      expect(result).toBe(expected);
+      expect(mockMembershipRepo.findUniqueByUserIdAndTeamId).toHaveBeenCalledWith({
+        userId: 123,
+        teamId: 100,
+      });
+    });
+
+    it("returns false when the user is not a member of the event type's team", async () => {
+      mockMembershipRepo.findUniqueByUserIdAndTeamId.mockResolvedValue(null);
+
+      const result = await service.doesUserIdHaveAccessToBooking({ userId: 123, bookingUid: "team-booking" });
+
+      expect(result).toBe(false);
+    });
+  });
+
+  describe("doesUserIdHaveAccessToCalVideoRoom", () => {
+    it("checks access against the booking that owns the room", async () => {
+      vi.mocked(BookingReferenceRepository.findDailyVideoReferenceByRoomName).mockResolvedValue({
+        bookingId: 42,
+      } as Awaited<ReturnType<typeof BookingReferenceRepository.findDailyVideoReferenceByRoomName>>);
+      mockBookingRepo.findByIdIncludeEventType.mockResolvedValue({
+        userId: 123,
+        eventType: null,
+        attendees: [],
+      });
+
+      const result = await service.doesUserIdHaveAccessToCalVideoRoom({ userId: 123, roomName: "room" });
+
+      expect(result).toBe(true);
+      expect(BookingReferenceRepository.findDailyVideoReferenceByRoomName).toHaveBeenCalledWith({
+        roomName: "room",
+      });
+      expect(mockBookingRepo.findByIdIncludeEventType).toHaveBeenCalledWith({ bookingId: 42 });
+    });
+
+    it("returns false when the room is not linked to a booking", async () => {
+      vi.mocked(BookingReferenceRepository.findDailyVideoReferenceByRoomName).mockResolvedValue(null);
+
+      const result = await service.doesUserIdHaveAccessToCalVideoRoom({ userId: 123, roomName: "room" });
+
+      expect(result).toBe(false);
+      expect(mockBookingRepo.findByIdIncludeEventType).not.toHaveBeenCalled();
+    });
+
+    it("returns false when the caller has no access to the booking that owns the room", async () => {
+      vi.mocked(BookingReferenceRepository.findDailyVideoReferenceByRoomName).mockResolvedValue({
+        bookingId: 42,
+      } as Awaited<ReturnType<typeof BookingReferenceRepository.findDailyVideoReferenceByRoomName>>);
+      mockBookingRepo.findByIdIncludeEventType.mockResolvedValue({
+        userId: 456,
+        eventType: null,
+        attendees: [],
+      });
+      mockUserRepo.getUserOrganizationAndTeams.mockResolvedValue(null);
+
+      const result = await service.doesUserIdHaveAccessToCalVideoRoom({ userId: 123, roomName: "room" });
+
+      expect(result).toBe(false);
     });
   });
 });

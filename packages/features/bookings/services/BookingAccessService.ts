@@ -1,13 +1,27 @@
+import { BookingReferenceRepository } from "@calcom/features/bookingReference/repositories/BookingReferenceRepository";
+import { MembershipRepository } from "@calcom/features/membership/repositories/MembershipRepository";
 import { UserRepository } from "@calcom/features/users/repositories/UserRepository";
 import type { PrismaClient } from "@calcom/prisma";
 import { MembershipRole } from "@calcom/prisma/enums";
 import { BookingRepository } from "../repositories/BookingRepository";
 
+// Without PBAC, a permission is granted only through the fallback membership roles.
 class PermissionCheckService {
-  constructor(_prisma?: unknown) {}
-  async checkPermission(..._args: unknown[]) { return true; }
-  async hasPermission(..._args: unknown[]) { return true; }
-  async getTeamIdsWithPermission(..._args: unknown[]): Promise<number[]> { return []; }
+  constructor(private membershipRepository: MembershipRepository) {}
+
+  async checkPermission({
+    userId,
+    teamId,
+    fallbackRoles,
+  }: {
+    userId: number;
+    teamId: number;
+    permission: string;
+    fallbackRoles: MembershipRole[];
+  }): Promise<boolean> {
+    const membership = await this.membershipRepository.findUniqueByUserIdAndTeamId({ userId, teamId });
+    return !!membership?.accepted && fallbackRoles.includes(membership.role);
+  }
 }
 
 type BookingForAccessCheck = NonNullable<Awaited<ReturnType<BookingRepository["findByUidIncludeEventType"]>>>;
@@ -16,7 +30,23 @@ export class BookingAccessService {
   private permissionCheckService: PermissionCheckService;
 
   constructor(private prismaClient: PrismaClient) {
-    this.permissionCheckService = new PermissionCheckService();
+    this.permissionCheckService = new PermissionCheckService(new MembershipRepository(prismaClient));
+  }
+
+  /**
+   * Resolves a Cal Video room to the booking that owns it and applies the booking access rules.
+   * Rooms that are not linked to a booking are never accessible.
+   */
+  async doesUserIdHaveAccessToCalVideoRoom({
+    userId,
+    roomName,
+  }: {
+    userId: number;
+    roomName: string;
+  }): Promise<boolean> {
+    const reference = await BookingReferenceRepository.findDailyVideoReferenceByRoomName({ roomName });
+    if (!reference?.bookingId) return false;
+    return this.doesUserIdHaveAccessToBooking({ userId, bookingId: reference.bookingId });
   }
 
   private isUserAHost(userId: number, booking: BookingForAccessCheck): boolean {
