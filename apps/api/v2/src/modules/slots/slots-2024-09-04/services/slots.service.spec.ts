@@ -1,4 +1,9 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  UnauthorizedException,
+} from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { SlotsService_2024_09_04 } from "./slots.service";
 import { EventTypesRepository_2024_06_14 } from "@/platform/event-types/event-types_2024_06_14/event-types.repository";
@@ -15,6 +20,8 @@ describe("SlotsService_2024_09_04", () => {
   let eventTypesRepository: EventTypesRepository_2024_06_14;
   let availableSlotsService: AvailableSlotsService;
   let slotsInputService: SlotsInputService_2024_09_04;
+  let slotsRepository: SlotsRepository_2024_09_04;
+  let membershipsService: MembershipsService;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -31,11 +38,17 @@ describe("SlotsService_2024_09_04", () => {
           provide: EventTypesRepository_2024_06_14,
           useValue: {
             getEventTypeById: jest.fn(),
+            getEventTypeWithHosts: jest.fn(),
           },
         },
         {
           provide: SlotsRepository_2024_09_04,
-          useValue: {},
+          useValue: {
+            getByUid: jest.fn(),
+            findActiveOverlappingBooking: jest.fn(),
+            getOverlappingSlotReservation: jest.fn(),
+            updateSlot: jest.fn(),
+          },
         },
         {
           provide: SlotsOutputService_2024_09_04,
@@ -45,6 +58,7 @@ describe("SlotsService_2024_09_04", () => {
                 "2024-01-15": [{ time: "2024-01-15T10:00:00.000Z" }, { time: "2024-01-15T11:00:00.000Z" }],
               },
             }),
+            getReservationSlotCreated: jest.fn(),
           },
         },
         {
@@ -55,7 +69,9 @@ describe("SlotsService_2024_09_04", () => {
         },
         {
           provide: MembershipsService,
-          useValue: {},
+          useValue: {
+            haveMembershipsInCommon: jest.fn(),
+          },
         },
         {
           provide: MembershipsRepository,
@@ -72,6 +88,8 @@ describe("SlotsService_2024_09_04", () => {
     slotsInputService = module.get<SlotsInputService_2024_09_04>(SlotsInputService_2024_09_04);
     eventTypesRepository = module.get<EventTypesRepository_2024_06_14>(EventTypesRepository_2024_06_14);
     availableSlotsService = module.get<AvailableSlotsService>(AvailableSlotsService);
+    slotsRepository = module.get<SlotsRepository_2024_09_04>(SlotsRepository_2024_09_04);
+    membershipsService = module.get<MembershipsService>(MembershipsService);
 
     jest.clearAllMocks();
   });
@@ -380,6 +398,78 @@ describe("SlotsService_2024_09_04", () => {
         }),
         ctx: {},
       });
+    });
+  });
+
+  describe("updateReservedSlot", () => {
+    const ownerId = 10;
+    const otherUserId = 20;
+    const eventType = { id: 1, userId: ownerId, teamId: null, length: 60, seatsPerTimeSlot: null, hosts: [] };
+    const reservedSlot = { id: 100, uid: "reservation-uid", eventTypeId: eventType.id, userId: ownerId };
+    const input = { eventTypeId: eventType.id, slotStart: "2050-09-05T10:00:00.000Z" };
+
+    beforeEach(() => {
+      (slotsRepository.getByUid as jest.Mock).mockResolvedValue(reservedSlot);
+      (eventTypesRepository.getEventTypeWithHosts as jest.Mock).mockResolvedValue(eventType);
+      (slotsRepository.findActiveOverlappingBooking as jest.Mock).mockResolvedValue(null);
+      (slotsRepository.getOverlappingSlotReservation as jest.Mock).mockResolvedValue(null);
+      (slotsRepository.updateSlot as jest.Mock).mockResolvedValue(reservedSlot);
+      (membershipsService.haveMembershipsInCommon as jest.Mock).mockResolvedValue(false);
+    });
+
+    it("rejects a custom reservation duration from an unauthenticated request", async () => {
+      await expect(
+        service.updateReservedSlot({ ...input, reservationDuration: 60 * 24 * 120 }, reservedSlot.uid)
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(slotsRepository.updateSlot).not.toHaveBeenCalled();
+    });
+
+    it("rejects a custom reservation duration from a user who can not manage the event type", async () => {
+      await expect(
+        service.updateReservedSlot(
+          { ...input, reservationDuration: 60 * 24 * 120 },
+          reservedSlot.uid,
+          otherUserId
+        )
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(slotsRepository.updateSlot).not.toHaveBeenCalled();
+    });
+
+    it("rejects moving a reservation to a different event type", async () => {
+      await expect(
+        service.updateReservedSlot(
+          { ...input, eventTypeId: 2, reservationDuration: 60 * 24 * 120 },
+          reservedSlot.uid,
+          otherUserId
+        )
+      ).rejects.toThrow(BadRequestException);
+
+      expect(eventTypesRepository.getEventTypeWithHosts).not.toHaveBeenCalled();
+      expect(slotsRepository.updateSlot).not.toHaveBeenCalled();
+    });
+
+    it("applies the default reservation duration to an unauthenticated update", async () => {
+      await service.updateReservedSlot(input, reservedSlot.uid);
+
+      expect(slotsRepository.updateSlot).toHaveBeenCalledWith(
+        input.slotStart,
+        "2050-09-05T11:00:00.000Z",
+        reservedSlot.id,
+        5
+      );
+    });
+
+    it("applies a custom reservation duration for the event type owner", async () => {
+      await service.updateReservedSlot({ ...input, reservationDuration: 30 }, reservedSlot.uid, ownerId);
+
+      expect(slotsRepository.updateSlot).toHaveBeenCalledWith(
+        input.slotStart,
+        "2050-09-05T11:00:00.000Z",
+        reservedSlot.id,
+        30
+      );
     });
   });
 });

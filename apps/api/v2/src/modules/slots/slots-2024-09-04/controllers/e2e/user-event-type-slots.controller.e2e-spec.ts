@@ -672,6 +672,104 @@ describe("Slots 2024-09-04 Endpoints", () => {
         .expect(403);
     });
 
+    describe("update reserved slot with custom duration", () => {
+      const now = "2049-09-05T12:00:00.000Z";
+      const updatedSlotStart = "2050-09-05T10:00:00.000Z";
+      let reservationUid: string;
+      let unrelatedUserEventTypeId: number;
+
+      beforeAll(async () => {
+        const unrelatedUserEventType = await eventTypesRepositoryFixture.create(
+          {
+            title: "unrelated user event",
+            slug: `slots-unrelated-user-event-${randomString()}`,
+            length: eventTypeLength,
+          },
+          unrelatedUser.id
+        );
+        unrelatedUserEventTypeId = unrelatedUserEventType.id;
+      });
+
+      beforeEach(async () => {
+        advanceTo(DateTime.fromISO(now, { zone: "UTC" }).toJSDate());
+        const response = await request(app.getHttpServer())
+          .post(`/v2/slots/reservations`)
+          .send({ eventTypeId, slotStart: "2050-09-05T08:00:00.000Z" })
+          .set(CAL_API_VERSION_HEADER, VERSION_2024_09_04)
+          .expect(201);
+        reservationUid = response.body.data.reservationUid;
+      });
+
+      afterEach(async () => {
+        await selectedSlotRepositoryFixture.deleteByUId(reservationUid);
+        clear();
+      });
+
+      afterAll(async () => {
+        await eventTypesRepositoryFixture.delete(unrelatedUserEventTypeId);
+      });
+
+      async function expectReleaseAtUnchanged(): Promise<void> {
+        const dbSlot = await selectedSlotRepositoryFixture.getByUid(reservationUid);
+        expect(dbSlot?.slotUtcStartDate.toISOString()).toEqual("2050-09-05T08:00:00.000Z");
+        expect(dbSlot?.releaseAt.toISOString()).toEqual(
+          DateTime.fromISO(now, { zone: "UTC" }).plus({ minutes: 5 }).toISO()
+        );
+      }
+
+      it("should not be able to update a reserved slot with custom duration if no auth is provided", async () => {
+        await request(app.getHttpServer())
+          .patch(`/v2/slots/reservations/${reservationUid}`)
+          .send({ eventTypeId, slotStart: updatedSlotStart, reservationDuration: 60 * 24 * 120 })
+          .set(CAL_API_VERSION_HEADER, VERSION_2024_09_04)
+          .expect(401);
+
+        await expectReleaseAtUnchanged();
+      });
+
+      it("should not be able to update a reserved slot with custom duration if provided auth user is not owner of event type nor shares team membership with owner", async () => {
+        await request(app.getHttpServer())
+          .patch(`/v2/slots/reservations/${reservationUid}`)
+          .set({ Authorization: `Bearer cal_test_${unrelatedUserApiKeyString}` })
+          .send({ eventTypeId, slotStart: updatedSlotStart, reservationDuration: 60 * 24 * 120 })
+          .set(CAL_API_VERSION_HEADER, VERSION_2024_09_04)
+          .expect(403);
+
+        await expectReleaseAtUnchanged();
+      });
+
+      it("should not be able to move a reserved slot to another event type", async () => {
+        await request(app.getHttpServer())
+          .patch(`/v2/slots/reservations/${reservationUid}`)
+          .set({ Authorization: `Bearer cal_test_${unrelatedUserApiKeyString}` })
+          .send({
+            eventTypeId: unrelatedUserEventTypeId,
+            slotStart: updatedSlotStart,
+            reservationDuration: 60 * 24 * 120,
+          })
+          .set(CAL_API_VERSION_HEADER, VERSION_2024_09_04)
+          .expect(400);
+
+        await expectReleaseAtUnchanged();
+      });
+
+      it("should update a reserved slot as event type owner with custom duration", async () => {
+        const response = await request(app.getHttpServer())
+          .patch(`/v2/slots/reservations/${reservationUid}`)
+          .set({ Authorization: `Bearer cal_test_${apiKeyString}` })
+          .send({ eventTypeId, slotStart: updatedSlotStart, reservationDuration: 10 })
+          .set(CAL_API_VERSION_HEADER, VERSION_2024_09_04)
+          .expect(200);
+
+        const responseBody: ReserveSlotOutputResponse_2024_09_04 = response.body;
+        expect(responseBody.data.reservationDuration).toEqual(10);
+        const dbSlot = await selectedSlotRepositoryFixture.getByUid(reservationUid);
+        expect(dbSlot?.releaseAt.toISOString()).toEqual(
+          DateTime.fromISO(now, { zone: "UTC" }).plus({ minutes: 10 }).toISO()
+        );
+      });
+    });
+
     it("should reserve a slot as event type owner with custom duration and it should not appear in available slots", async () => {
       // note(Lauris): mock current date to test slots release time
       const now = "2049-09-05T12:00:00.000Z";
